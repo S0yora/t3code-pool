@@ -2,16 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
-import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
@@ -90,7 +86,6 @@ export interface AntigravityProfile {
   readonly geminiHome: string;
   readonly acpDirectory: string;
   readonly tokenPath: string;
-  readonly tempDirectory: string;
   readonly browserCommand: string;
   readonly caBundlePath?: string;
 }
@@ -182,7 +177,7 @@ export function isAntigravitySignInRequiredError(error: unknown): boolean {
 
 export interface AntigravityInstanceDirectories {
   readonly profile: string;
-  /** Keep beside the profile: 120-character archive members under its longer name would exceed Windows' 260-character limit. */
+  /** Per-process temp folders from earlier releases; the driver only sweeps leftovers here. */
   readonly runtimeTemp: string;
 }
 
@@ -207,7 +202,6 @@ function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
-  runtimeTempDirectory?: string,
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
@@ -221,8 +215,6 @@ function antigravityEnvironment(
       : auth.authMethod === "agent-platform" && auth.apiKey
         ? { GOOGLE_API_KEY: auth.apiKey }
         : {};
-  // Each launch unpacks about 1 GB; use T3-owned temp so the driver can reclaim files after force-kill.
-  const tempDirectory = runtimeTempDirectory ?? profile.tempDirectory;
   return {
     ...environment,
     ...credential,
@@ -243,9 +235,59 @@ function antigravityEnvironment(
     BROWSER: profile.browserCommand,
     PYTHONUNBUFFERED: "1",
     ELECTRON_RUN_AS_NODE: "1",
-    ...(profile.platform === "win32"
-      ? { TEMP: tempDirectory, TMP: tempDirectory }
-      : { TMPDIR: tempDirectory }),
+  };
+}
+
+/** Bundled Python may look for certificates at paths absent on this Linux distribution. */
+export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle")(function* (
+  platform: NodeJS.Platform,
+  baseEnv: NodeJS.ProcessEnv,
+) {
+  if (platform !== "linux") return undefined;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Relative paths would resolve differently when the agent runs in the project directory.
+  for (const candidate of [
+    baseEnv.NIX_SSL_CERT_FILE,
+    "/etc/ssl/certs/ca-bundle.crt",
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/cert.pem",
+  ]) {
+    if (
+      candidate &&
+      path.isAbsolute(candidate) &&
+      (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      return candidate;
+    }
+  }
+  return undefined;
+});
+
+/** `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so it runs with a private home. */
+export function antigravityUsageEnvironment(
+  baseEnv: NodeJS.ProcessEnv,
+  home: string,
+  caBundlePath: string | undefined,
+) {
+  const environment: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
+  }
+  return {
+    ...environment,
+    ...(caBundlePath !== undefined &&
+    baseEnv.SSL_CERT_FILE === undefined &&
+    baseEnv.SSL_CERT_DIR === undefined
+      ? { SSL_CERT_FILE: caBundlePath }
+      : {}),
+    HOME: home,
+    USERPROFILE: home,
+    // Keeps the CLI on the copied token file instead of the keyring entry every profile shares.
+    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+    AGY_ACP_FORCE_FILE_STORAGE: "1",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
 }
 
@@ -262,9 +304,10 @@ const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
   ["config", "skills.json"],
+  ["config", "mcp_config.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real ~/.gemini. */
+/** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -304,11 +347,15 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       const existing = yield* fs.readLink(link).pipe(
         Effect.map((value): string | undefined => path.resolve(path.dirname(link), value)),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-        // An empty folder is the harness's placeholder from a launch without the link.
-        // rmdir refuses a non-empty folder, so content added meanwhile is never deleted.
+        // An empty folder or file is the harness's placeholder from a launch without the link
+        // (the CLI writes a 0-byte mcp_config.json). rmdir refuses a non-empty folder.
         Effect.catch((error) =>
           Effect.tryPromise({
-            try: () => NodeFSP.rmdir(link),
+            try: async () => {
+              const info = await NodeFSP.lstat(link);
+              if (info.isFile() && info.size === 0) return NodeFSP.unlink(link);
+              return NodeFSP.rmdir(link);
+            },
             catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
           }).pipe(
             Effect.as(undefined),
@@ -362,7 +409,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
       const target = path.join(input.userHome, ".gemini", ...segments);
       yield* Effect.gen(function* () {
         const current = yield* readOptional(link);
-        if (current !== undefined && current !== copies[key]) {
+        if (current !== undefined && current !== "" && current !== copies[key]) {
           delete copies[key];
           return;
         }
@@ -402,7 +449,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
-  readonly tempDirectory?: string;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -445,34 +491,12 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
 
   const geminiHome = path.resolve(input.profileDirectory);
   const acpDirectory = path.join(geminiHome, "antigravity-acp");
-  const tempDirectory = input.tempDirectory ?? path.join(acpDirectory, "tmp");
-  let caBundlePath: string | undefined;
-  if (platform === "linux") {
-    // Bundled Python may look for certificates at paths absent on this distribution.
-    // Relative paths would resolve differently when the agent runs in the project directory.
-    for (const candidate of [
-      (input.baseEnv ?? process.env).NIX_SSL_CERT_FILE,
-      "/etc/ssl/certs/ca-bundle.crt",
-      "/etc/ssl/certs/ca-certificates.crt",
-      "/etc/pki/tls/certs/ca-bundle.crt",
-      "/etc/ssl/cert.pem",
-    ]) {
-      if (
-        candidate &&
-        path.isAbsolute(candidate) &&
-        (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false)))
-      ) {
-        caBundlePath = candidate;
-        break;
-      }
-    }
-  }
+  const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.baseEnv ?? process.env);
   const profile: AntigravityProfile = {
     platform,
     geminiHome,
     acpDirectory,
     tokenPath: path.join(acpDirectory, "acp_token.json"),
-    tempDirectory,
     browserCommand,
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
   };
@@ -516,7 +540,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     ),
   );
 
-  for (const directory of [geminiHome, acpDirectory, tempDirectory]) {
+  for (const directory of [geminiHome, acpDirectory]) {
     yield* fs
       .makeDirectory(directory, { recursive: true, mode: 0o700 })
       .pipe(
@@ -548,160 +572,12 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   return profile;
 });
 
-const LegacyTokenFile = Schema.Struct({
-  client_id: Schema.NonEmptyString,
-  client_secret: Schema.NonEmptyString,
-  refresh_token: Schema.NonEmptyString,
-  token_uri: Schema.optional(Schema.String),
-});
-const LegacyTokenRefreshResponse = Schema.Struct({
-  access_token: Schema.NonEmptyString,
-  expires_in: Schema.Number.check(Schema.isGreaterThan(0)),
-  token_type: Schema.optional(Schema.String),
-});
-const LegacyUserInfoResponse = Schema.Struct({
-  email: Schema.optional(Schema.String),
-});
-const CliOAuthTokenFile = Schema.Struct({
-  token: Schema.Struct({
-    access_token: Schema.String,
-    token_type: Schema.String,
-    refresh_token: Schema.String,
-    expiry: Schema.String,
-    expires_in: Schema.Number,
-  }),
-  auth_method: Schema.String,
-  id_token_email: Schema.String,
-});
-const AcpAuthStateFile = Schema.Struct({
-  methodId: Schema.String,
-});
-const decodeLegacyTokenFile = Schema.decodeEffect(Schema.fromJsonString(LegacyTokenFile));
-const decodeLegacyTokenRefresh = Schema.decodeUnknownEffect(LegacyTokenRefreshResponse);
-const decodeLegacyUserInfo = Schema.decodeUnknownEffect(LegacyUserInfoResponse);
-const encodeCliOAuthTokenFile = Schema.encodeSync(Schema.fromJsonString(CliOAuthTokenFile));
-const encodeAcpAuthStateFile = Schema.encodeSync(Schema.fromJsonString(AcpAuthStateFile));
-const MANUAL_REDIRECT: RequestInit = { redirect: "manual" };
-
-/**
- * Migrates a legacy 1.4.x `acp_token.json` into the 1.5.x CLI's `antigravity-oauth-token`
- * and `cache/acp-auth-state.json` so existing Google sign-ins carry over without manual re-login.
- * Keeps `acp_token.json` intact so usage limit probing can continue refreshing tokens.
- */
-export const migrateLegacyAntigravityToken = Effect.fn("migrateLegacyAntigravityToken")(
-  function* (input: {
-    readonly acpDirectory: string;
-    readonly authMethod: AntigravityAuthMethod;
-    readonly platform?: NodeJS.Platform;
-  }): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path | HttpClient.HttpClient> {
-    if (input.authMethod !== "oauth-personal") return false;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-    const platform = input.platform ?? (yield* HostProcess.Platform);
-    const legacyTokenPath = path.join(input.acpDirectory, "acp_token.json");
-    const cliTokenPath = path.join(input.acpDirectory, "antigravity-oauth-token");
-    const authStatePath = path.join(input.acpDirectory, "cache", "acp-auth-state.json");
-
-    return yield* Effect.gen(function* () {
-      if (yield* fs.exists(cliTokenPath)) return false;
-      if (!(yield* fs.exists(legacyTokenPath))) return false;
-
-      const legacy = yield* fs
-        .readFileString(legacyTokenPath)
-        .pipe(Effect.flatMap(decodeLegacyTokenFile));
-      const tokenUrl = legacy.token_uri?.trim() || "https://oauth2.googleapis.com/token";
-      const parsedTokenUrl = URL.parse(tokenUrl);
-      if (
-        parsedTokenUrl === null ||
-        parsedTokenUrl.protocol !== "https:" ||
-        parsedTokenUrl.hostname !== "oauth2.googleapis.com"
-      ) {
-        return false;
-      }
-
-      const refreshed = yield* client
-        .execute(
-          HttpClientRequest.post(tokenUrl).pipe(
-            HttpClientRequest.bodyUrlParams({
-              client_id: legacy.client_id,
-              client_secret: legacy.client_secret,
-              refresh_token: legacy.refresh_token,
-              grant_type: "refresh_token",
-            }),
-          ),
-        )
-        .pipe(
-          Effect.provideService(FetchHttpClient.RequestInit, MANUAL_REDIRECT),
-          Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.flatMap((response) => response.json),
-          Effect.timeout("10 seconds"),
-          Effect.flatMap(decodeLegacyTokenRefresh),
-        );
-
-      const email = yield* client
-        .execute(
-          HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
-            HttpClientRequest.setHeaders({
-              Authorization: `Bearer ${refreshed.access_token}`,
-            }),
-          ),
-        )
-        .pipe(
-          Effect.provideService(FetchHttpClient.RequestInit, MANUAL_REDIRECT),
-          Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.flatMap((response) => response.json),
-          Effect.timeout("10 seconds"),
-          Effect.flatMap(decodeLegacyUserInfo),
-          Effect.map((info) => info.email ?? ""),
-          Effect.orElseSucceed(() => ""),
-        );
-
-      const nowMs = yield* Clock.currentTimeMillis;
-      const expiresIn = Math.floor(refreshed.expires_in);
-      const expiry = DateTime.formatIso(DateTime.makeUnsafe(nowMs + expiresIn * 1000));
-      const cliTokenPayload = encodeCliOAuthTokenFile({
-        token: {
-          access_token: refreshed.access_token,
-          token_type: refreshed.token_type ?? "Bearer",
-          refresh_token: legacy.refresh_token,
-          expiry,
-          expires_in: expiresIn,
-        },
-        auth_method: "consumer",
-        id_token_email: email,
-      });
-
-      yield* writeFileStringAtomically({
-        filePath: cliTokenPath,
-        contents: cliTokenPayload,
-      });
-      if (platform !== "win32") {
-        yield* fs.chmod(cliTokenPath, 0o600).pipe(Effect.ignore);
-      }
-      yield* fs.makeDirectory(path.dirname(authStatePath), { recursive: true });
-      yield* writeFileStringAtomically({
-        filePath: authStatePath,
-        contents: encodeAcpAuthStateFile({ methodId: "oauth-personal" }),
-      });
-      return true;
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Could not migrate legacy Antigravity OAuth token.", { error }).pipe(
-          Effect.as(false),
-        ),
-      ),
-    );
-  },
-);
-
 export function buildAntigravityAcpSpawnInput(input: {
   readonly installation: { readonly executablePath: string };
   readonly profile: AntigravityProfile;
   readonly cwd: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
-  readonly runtimeTempDirectory?: string;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -718,7 +594,6 @@ export function buildAntigravityAcpSpawnInput(input: {
       input.profile,
       input.baseEnv ?? process.env,
       input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
-      input.runtimeTempDirectory,
     ),
     extendEnv: false,
   };

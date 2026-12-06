@@ -236,8 +236,8 @@ export function ProviderPoolsSettings({
     if (!peerPrepared) {
       toastManager.add({
         type: "error",
-        title: gt("Direct sync"),
-        description: gt("{peer} is not connected.", { peer: peerLabel }),
+        title: gt`Direct sync`,
+        description: gt`${{ peer: peerLabel }} is not connected.`,
       });
       return;
     }
@@ -256,8 +256,8 @@ export function ProviderPoolsSettings({
       type: res.ok ? "success" : "error",
       title:
         direction === "pull"
-          ? gt("Pulled from {peer}", { peer: peerLabel })
-          : gt("Pushed to {peer}", { peer: peerLabel }),
+          ? gt`Pulled from ${{ peer: peerLabel }}`
+          : gt`Pushed to ${{ peer: peerLabel }}`,
       description: res.detail,
     });
     if (res.ok) {
@@ -360,17 +360,11 @@ export function ProviderPoolsSettings({
       },
     );
     setBusyAction(null);
-    const detail = res.ok
-      ? (res.data?.detail ?? gt("Done."))
-      : (res.error ?? gt("Request failed."));
+    const detail = res.ok ? (res.data?.detail ?? gt`Done.`) : (res.error ?? gt`Request failed.`);
     toastManager.add({
       type: res.ok && res.data?.ok !== false ? "success" : "error",
       title:
-        action === "push"
-          ? gt("Push vault")
-          : action === "pull"
-            ? gt("Pull vault")
-            : gt("Pool sync"),
+        action === "push" ? gt`Push vault` : action === "pull" ? gt`Pull vault` : gt`Pool sync`,
       description: detail,
     });
     if (res.ok) {
@@ -391,7 +385,7 @@ export function ProviderPoolsSettings({
   return (
     <>
       <SettingsSection
-        title={gt("Account pools")}
+        title={gt`Account pools`}
         headerAction={
           <div className="flex items-center gap-1.5">
             <Button
@@ -399,18 +393,18 @@ export function ProviderPoolsSettings({
               variant="ghost"
               disabled={isRefreshingStatus || !prepared}
               onClick={() => void refreshStatus()}
-              aria-label={gt("Refresh pool status")}
+              aria-label={gt`Refresh pool status`}
             >
               <RefreshCwIcon
                 className={isRefreshingStatus ? "size-3 animate-spin" : "size-3"}
                 aria-hidden
               />
-              {gt("Status")}
+              {gt`Status`}
             </Button>
             {editable ? (
               <Button size="xs" variant="outline" onClick={() => setEditingPool({ poolId: null })}>
                 <PlusIcon className="size-3" aria-hidden />
-                {gt("Add pool")}
+                {gt`Add pool`}
               </Button>
             ) : null}
           </div>
@@ -420,11 +414,8 @@ export function ProviderPoolsSettings({
           ? quickPoolSuggestions.map(([driver, ids]) => (
               <SettingsRow
                 key={`suggest-${driver}`}
-                title={gt("{count} {driver} accounts not in a pool", {
-                  count: ids.length,
-                  driver: driverLabel(driver),
-                })}
-                description={gt("Combine them into one entry with automatic failover.")}
+                title={gt`${{ count: ids.length }} ${{ driver: driverLabel(driver) }} accounts not in a pool`}
+                description={gt`Combine them into one entry with automatic failover.`}
                 control={
                   <Button
                     size="xs"
@@ -447,15 +438,12 @@ export function ProviderPoolsSettings({
                       });
                       toastManager.add({
                         type: "success",
-                        title: gt("Pool created"),
-                        description: gt("{name}: {count} accounts.", {
-                          name: displayName,
-                          count: ids.length,
-                        }),
+                        title: gt`Pool created`,
+                        description: gt`${{ name: displayName }}: ${{ count: ids.length }} accounts.`,
                       });
                     }}
                   >
-                    {gt("Create pool")}
+                    {gt`Create pool`}
                   </Button>
                 }
               />
@@ -464,8 +452,8 @@ export function ProviderPoolsSettings({
 
         {poolEntries.length === 0 ? (
           <SettingsRow
-            title={gt("No pools yet.")}
-            description={gt("Add two or more accounts above, then group them into a pool.")}
+            title={gt`No pools yet.`}
+            description={gt`Add two or more accounts above, then group them into a pool.`}
           />
         ) : (
           poolEntries.map(([poolId, pool]) => {
@@ -492,15 +480,12 @@ export function ProviderPoolsSettings({
             const summaryParts = [
               driverLabel(pool.driver),
               !pool.enabled
-                ? gt("Off")
-                : gt("{ready}/{total} ready", {
-                    ready: readyCount,
-                    total: pool.memberInstanceIds.length,
-                  }),
-              ...(poolActiveLeases > 0 ? [gt("{count} active", { count: poolActiveLeases })] : []),
+                ? gt`Off`
+                : gt`${{ ready: readyCount }}/${{ total: pool.memberInstanceIds.length }} ready`,
+              ...(poolActiveLeases > 0 ? [gt`${{ count: poolActiveLeases }} active`] : []),
               strategyLabel,
-              ...(pool.autoFailover ? [gt("Failover")] : []),
-              ...(pool.stickyThread ? [gt("Sticky threads")] : []),
+              ...(pool.autoFailover ? [gt`Failover`] : []),
+              ...(pool.stickyThread ? [gt`Sticky threads`] : []),
             ];
 
             return (
@@ -521,14 +506,14 @@ export function ProviderPoolsSettings({
                     <span className="flex flex-col gap-0.5">
                       <span>{summaryParts.join(" · ")}</span>
                       <span className="text-warning-foreground">
-                        {gt("Cooldown: {details}", {
+                        {gt`Cooldown: ${{
                           details: cooldownMembers
                             .map(
                               (c) =>
                                 `${c.instanceId} (${formatCooldownRemaining(c.untilMs, statusNowMs)})`,
                             )
                             .join(", "),
-                        })}
+                        }}`}
                       </span>
                     </span>
                   ) : (
@@ -540,7 +525,7 @@ export function ProviderPoolsSettings({
                     <div className="flex items-center gap-1.5">
                       <Switch
                         checked={pool.enabled}
-                        aria-label={gt("Enable {name}", { name: pool.displayName })}
+                        aria-label={gt`Enable ${{ name: pool.displayName }}`}
                         onCheckedChange={(checked) =>
                           updateSettings({
                             providerPools: {
@@ -550,7 +535,7 @@ export function ProviderPoolsSettings({
                         }
                       />
                       <Button size="xs" variant="ghost" onClick={() => setEditingPool({ poolId })}>
-                        {gt("Edit")}
+                        {gt`Edit`}
                       </Button>
                       <RemovePoolButton
                         label={pool.displayName}
@@ -565,12 +550,10 @@ export function ProviderPoolsSettings({
         )}
       </SettingsSection>
 
-      <SettingsSection title={gt("Pool sync")}>
+      <SettingsSection title={gt`Pool sync`}>
         <SettingsRow
-          title={gt("Auto-sync via T3 Connect")}
-          description={gt(
-            "Automatically copy providers, pools, and account logins from your connected Hub onto this machine (no VPN or Tailscale needed).",
-          )}
+          title={gt`Auto-sync via T3 Connect`}
+          description={gt`Automatically copy providers, pools, and account logins from your connected Hub onto this machine (no VPN or Tailscale needed).`}
           control={
             <Switch
               checked={directAutoSyncEnabled}
@@ -587,10 +570,8 @@ export function ProviderPoolsSettings({
           return (
             <SettingsRow
               key={`direct-peer-${peer.environmentId}`}
-              title={peerIsHub ? gt("{peer} (Hub)", { peer: peer.label }) : peer.label}
-              description={gt(
-                "Transfer all providers, pools, Codex & Antigravity logins directly over T3 Connect.",
-              )}
+              title={peerIsHub ? gt`${{ peer: peer.label }} (Hub)` : peer.label}
+              description={gt`Transfer all providers, pools, Codex & Antigravity logins directly over T3 Connect.`}
               control={
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
@@ -601,8 +582,8 @@ export function ProviderPoolsSettings({
                   >
                     <CloudDownloadIcon className="size-3" aria-hidden />
                     {busyDirectPeerKey === `pull:${peer.environmentId}`
-                      ? gt("Pulling...")
-                      : gt("Pull here")}
+                      ? gt`Pulling...`
+                      : gt`Pull here`}
                   </Button>
                   <Button
                     size="xs"
@@ -612,8 +593,8 @@ export function ProviderPoolsSettings({
                   >
                     <CloudUploadIcon className="size-3" aria-hidden />
                     {busyDirectPeerKey === `push:${peer.environmentId}`
-                      ? gt("Pushing...")
-                      : gt("Push there")}
+                      ? gt`Pushing...`
+                      : gt`Push there`}
                   </Button>
                 </div>
               }
@@ -622,11 +603,8 @@ export function ProviderPoolsSettings({
         })}
 
         <SettingsRow
-          title={gt("Sync across devices")}
-          description={gt(
-            "Share cooldowns and encrypted account bundles between {environment} and your other devices.",
-            { environment: environmentLabel },
-          )}
+          title={gt`Sync across devices`}
+          description={gt`Share cooldowns and encrypted account bundles between ${{ environment: environmentLabel }} and your other devices.`}
           control={
             <Switch
               checked={sync.enabled}
@@ -644,11 +622,11 @@ export function ProviderPoolsSettings({
         {sync.enabled ? (
           <>
             <SettingsRow
-              title={gt("Role")}
+              title={gt`Role`}
               description={
                 sync.mode === "hub"
-                  ? gt("Hosts the sync API and stores the encrypted vault.")
-                  : gt("Syncs cooldowns and accounts with your Hub.")
+                  ? gt`Hosts the sync API and stores the encrypted vault.`
+                  : gt`Syncs cooldowns and accounts with your Hub.`
               }
               control={
                 <Select
@@ -662,14 +640,12 @@ export function ProviderPoolsSettings({
                     }
                   }}
                 >
-                  <SelectTrigger size="sm" aria-label={gt("Role")}>
-                    <SelectValue>
-                      {sync.mode === "hub" ? gt("Hub (server)") : gt("Client")}
-                    </SelectValue>
+                  <SelectTrigger size="sm" aria-label={gt`Role`}>
+                    <SelectValue>{sync.mode === "hub" ? gt`Hub (server)` : gt`Client`}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup align="end" alignItemWithTrigger={false}>
-                    <SelectItem value="hub">{gt("Hub (server)")}</SelectItem>
-                    <SelectItem value="client">{gt("Client")}</SelectItem>
+                    <SelectItem value="hub">{gt`Hub (server)`}</SelectItem>
+                    <SelectItem value="client">{gt`Client`}</SelectItem>
                   </SelectPopup>
                 </Select>
               }
@@ -677,8 +653,8 @@ export function ProviderPoolsSettings({
 
             {sync.mode === "client" ? (
               <SettingsRow
-                title={gt("Hub URL")}
-                description={gt("URL of your Hub server.")}
+                title={gt`Hub URL`}
+                description={gt`URL of your Hub server.`}
                 control={
                   <DraftInput
                     size="sm"
@@ -695,16 +671,13 @@ export function ProviderPoolsSettings({
             ) : null}
 
             <SettingsRow
-              title={gt("Vault actions")}
+              title={gt`Vault actions`}
               description={
                 status?.bundleUpdatedAtMs
-                  ? gt("Vault updated {time} · {cooldowns} on cooldown.", {
-                      time: new Date(status.bundleUpdatedAtMs).toLocaleString(),
-                      cooldowns: activeCooldownByInstance.size,
-                    })
+                  ? gt`Vault updated ${{ time: new Date(status.bundleUpdatedAtMs).toLocaleString() }} · ${{ cooldowns: activeCooldownByInstance.size }} on cooldown.`
                   : sync.mode === "hub"
-                    ? gt("Save this Hub's pools and accounts to the encrypted vault.")
-                    : gt("Push from your main device, then pull on another.")
+                    ? gt`Save this Hub's pools and accounts to the encrypted vault.`
+                    : gt`Push from your main device, then pull on another.`
               }
               control={
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -719,7 +692,7 @@ export function ProviderPoolsSettings({
                         className={busyAction === "sync" ? "size-3 animate-spin" : "size-3"}
                         aria-hidden
                       />
-                      {gt("Sync")}
+                      {gt`Sync`}
                     </Button>
                   ) : null}
                   <Button
@@ -729,7 +702,7 @@ export function ProviderPoolsSettings({
                     onClick={() => void runSyncAction("push")}
                   >
                     <CloudUploadIcon className="size-3" aria-hidden />
-                    {gt("Push vault")}
+                    {gt`Push vault`}
                   </Button>
                   <Button
                     size="xs"
@@ -738,7 +711,7 @@ export function ProviderPoolsSettings({
                     onClick={() => void runSyncAction("pull")}
                   >
                     <CloudDownloadIcon className="size-3" aria-hidden />
-                    {gt("Pull vault")}
+                    {gt`Pull vault`}
                   </Button>
                 </div>
               }
@@ -755,8 +728,8 @@ export function ProviderPoolsSettings({
               <CollapsiblePanel>
                 <div className="border-t border-border/50 *:not-first:border-t *:not-first:border-border/50">
                   <SettingsRow
-                    title={gt("Sync token")}
-                    description={gt("Shared token for Hub API access.")}
+                    title={gt`Sync token`}
+                    description={gt`Shared token for Hub API access.`}
                     control={
                       <div className="flex items-center gap-1.5">
                         <SecretInput
@@ -773,7 +746,7 @@ export function ProviderPoolsSettings({
                           <Button
                             size="icon-xs"
                             variant="ghost"
-                            aria-label={gt("Clear sync token")}
+                            aria-label={gt`Clear sync token`}
                             onClick={() => updateSettings({ providerPoolSync: { syncToken: "" } })}
                           >
                             <XIcon className="size-3.5" aria-hidden />
@@ -784,10 +757,8 @@ export function ProviderPoolsSettings({
                   />
 
                   <SettingsRow
-                    title={gt("Vault passphrase")}
-                    description={gt(
-                      "Encrypts synced accounts with AES-256-GCM. Use the same passphrase on every device.",
-                    )}
+                    title={gt`Vault passphrase`}
+                    description={gt`Encrypts synced accounts with AES-256-GCM. Use the same passphrase on every device.`}
                     control={
                       <div className="flex items-center gap-1.5">
                         <SecretInput
@@ -804,7 +775,7 @@ export function ProviderPoolsSettings({
                           <Button
                             size="icon-xs"
                             variant="ghost"
-                            aria-label={gt("Clear vault passphrase")}
+                            aria-label={gt`Clear vault passphrase`}
                             onClick={() =>
                               updateSettings({ providerPoolSync: { syncPassphrase: "" } })
                             }
@@ -817,8 +788,8 @@ export function ProviderPoolsSettings({
                   />
 
                   <SettingsRow
-                    title={gt("Include account tokens")}
-                    description={gt("Sync saved provider tokens along with pool settings.")}
+                    title={gt`Include account tokens`}
+                    description={gt`Sync saved provider tokens along with pool settings.`}
                     control={
                       <Switch
                         checked={sync.syncCredentials}
@@ -868,20 +839,18 @@ function RemovePoolButton({
   return (
     <>
       <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>
-        {gt("Remove")}
+        {gt`Remove`}
       </Button>
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{gt("Remove {name}?", { name: label })}</AlertDialogTitle>
+            <AlertDialogTitle>{gt`Remove ${{ name: label }}?`}</AlertDialogTitle>
             <AlertDialogDescription>
-              {gt("The accounts themselves stay untouched and will show up separately again.")}
+              {gt`The accounts themselves stay untouched and will show up separately again.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              {gt("Cancel")}
-            </AlertDialogClose>
+            <AlertDialogClose render={<Button variant="outline" />}>{gt`Cancel`}</AlertDialogClose>
             <Button
               variant="destructive"
               onClick={() => {
@@ -889,7 +858,7 @@ function RemovePoolButton({
                 setOpen(false);
               }}
             >
-              {gt("Remove pool")}
+              {gt`Remove pool`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -1012,9 +981,9 @@ function PoolEditorDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{existingPool ? gt("Edit pool") : gt("New pool")}</DialogTitle>
+          <DialogTitle>{existingPool ? gt`Edit pool` : gt`New pool`}</DialogTitle>
           <DialogDescription>
-            {gt("Selected accounts appear as one entry in the model picker.")}
+            {gt`Selected accounts appear as one entry in the model picker.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -1039,12 +1008,12 @@ function PoolEditorDialog({
           >
             <SettingsGroup>
               <SettingsRow
-                title={gt("Pool name")}
+                title={gt`Pool name`}
                 control={
                   <Input
                     value={displayName}
                     onChange={(event) => setDisplayName(event.target.value)}
-                    placeholder={gt("e.g. Antigravity Pool")}
+                    placeholder={gt`e.g. Antigravity Pool`}
                     className="w-52 sm:w-60"
                     autoFocus
                   />
@@ -1052,8 +1021,8 @@ function PoolEditorDialog({
               />
 
               <SettingsRow
-                title={gt("Provider")}
-                description={gt("Same provider only. Different providers use different models.")}
+                title={gt`Provider`}
+                description={gt`Same provider only. Different providers use different models.`}
                 control={
                   <Select
                     value={driver}
@@ -1074,7 +1043,7 @@ function PoolEditorDialog({
                       );
                     }}
                   >
-                    <SelectTrigger size="sm" aria-label={gt("Provider")}>
+                    <SelectTrigger size="sm" aria-label={gt`Provider`}>
                       <SelectValue>{driverLabel(driver)}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1092,7 +1061,7 @@ function PoolEditorDialog({
               />
 
               <SettingsRow
-                title={gt("Routing")}
+                title={gt`Routing`}
                 description={selectedStrategyDescription}
                 control={
                   <Select
@@ -1101,7 +1070,7 @@ function PoolEditorDialog({
                       if (next) setStrategy(next as ProviderPoolStrategy);
                     }}
                   >
-                    <SelectTrigger size="sm" aria-label={gt("Routing")}>
+                    <SelectTrigger size="sm" aria-label={gt`Routing`}>
                       <SelectValue>{selectedStrategyLabel}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1116,16 +1085,14 @@ function PoolEditorDialog({
               />
 
               <SettingsRow
-                title={gt("Auto-failover")}
-                description={gt("Try the next account automatically when one hits a rate limit.")}
+                title={gt`Auto-failover`}
+                description={gt`Try the next account automatically when one hits a rate limit.`}
                 control={<Switch checked={autoFailover} onCheckedChange={setAutoFailover} />}
               />
 
               <SettingsRow
-                title={gt("Keep thread on same account")}
-                description={gt(
-                  "Reuse the same account inside a thread unless it hits a limit or fails.",
-                )}
+                title={gt`Keep thread on same account`}
+                description={gt`Reuse the same account inside a thread unless it hits a limit or fails.`}
                 control={<Switch checked={stickyThread} onCheckedChange={setStickyThread} />}
               />
             </SettingsGroup>
@@ -1133,7 +1100,7 @@ function PoolEditorDialog({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2 px-1">
                 <span className="text-xs font-medium text-muted-foreground">
-                  {gt("Accounts ({count})", { count: selectedMembers.length })}
+                  {gt`Accounts (${{ count: selectedMembers.length }})`}
                 </span>
                 {driverAccounts.length > 0 ? (
                   <Button
@@ -1149,15 +1116,15 @@ function PoolEditorDialog({
                     }
                   >
                     {selectedMembers.length === driverAccounts.length
-                      ? gt("Clear all")
-                      : gt("Select all")}
+                      ? gt`Clear all`
+                      : gt`Select all`}
                   </Button>
                 ) : null}
               </div>
 
               {driverAccounts.length === 0 ? (
                 <SettingsGroup>
-                  <SettingsRow title={gt("No accounts for this provider yet.")} />
+                  <SettingsRow title={gt`No accounts for this provider yet.`} />
                 </SettingsGroup>
               ) : (
                 <SettingsGroup className="max-h-56 overflow-y-auto">
@@ -1172,7 +1139,7 @@ function PoolEditorDialog({
                       account.label.trim().toLowerCase() !==
                       String(account.instanceId).trim().toLowerCase();
                     const meta = otherPoolName
-                      ? `${statusText} · ${gt("In {pool}", { pool: otherPoolName })}`
+                      ? `${statusText} · ${gt`In ${{ pool: otherPoolName }}`}`
                       : statusText;
                     const showReorder = checked && selectedMembers.length > 1;
 
@@ -1217,7 +1184,7 @@ function PoolEditorDialog({
                                 size="icon-xs"
                                 variant="ghost"
                                 disabled={selectedIndex === 0}
-                                aria-label={gt("Move {account} up", { account: account.label })}
+                                aria-label={gt`Move ${{ account: account.label }} up`}
                                 onClick={() => moveMember(account.instanceId, -1)}
                               >
                                 <ChevronUpIcon className="size-3.5" />
@@ -1227,7 +1194,7 @@ function PoolEditorDialog({
                                 size="icon-xs"
                                 variant="ghost"
                                 disabled={selectedIndex === selectedMembers.length - 1}
-                                aria-label={gt("Move {account} down", { account: account.label })}
+                                aria-label={gt`Move ${{ account: account.label }} down`}
                                 onClick={() => moveMember(account.instanceId, 1)}
                               >
                                 <ChevronDownIcon className="size-3.5" />
@@ -1245,10 +1212,10 @@ function PoolEditorDialog({
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
           <Button type="submit" form={formId} disabled={!canSave}>
-            {existingPool ? gt("Save changes") : gt("Create pool")}
+            {existingPool ? gt`Save changes` : gt`Create pool`}
           </Button>
         </DialogFooter>
       </DialogPopup>

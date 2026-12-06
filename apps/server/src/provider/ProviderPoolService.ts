@@ -125,13 +125,14 @@ const HUB_DEVICE_REPORT_TTL_MS = 5 * 60_000;
 
 const ANTIGRAVITY_SYNCED_PROFILE_FILES = [
   "antigravity-acp/antigravity-oauth-token",
-  "antigravity-acp/acp_token.json",
   "antigravity-acp/installation_id",
+  "antigravity-acp/cache/acp-auth-state.json",
 ] as const;
 
-const ALLOWED_ANTIGRAVITY_PROFILE_FILES: ReadonlySet<string> = new Set(
-  ANTIGRAVITY_SYNCED_PROFILE_FILES,
-);
+const ALLOWED_ANTIGRAVITY_PROFILE_FILES: ReadonlySet<string> = new Set([
+  ...ANTIGRAVITY_SYNCED_PROFILE_FILES,
+  "antigravity-acp/acp_token.json",
+]);
 
 const SyncedCredentialRecordSchema = Schema.Struct({
   namespace: Schema.String,

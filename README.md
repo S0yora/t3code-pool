@@ -38,6 +38,8 @@
   <img src="./docs/assets/pool-hero.png" width="800" alt="Chat model picker before and after pooling multiple accounts" />
 </p>
 
+It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+
 ## Why this fork exists
 
 If you use multiple Codex, Antigravity, or Claude accounts, hitting a usage limit mid-thread means stopping, switching profiles by hand, and starting over.

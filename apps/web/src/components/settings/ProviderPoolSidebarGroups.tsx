@@ -130,7 +130,7 @@ export function ProviderPoolSidebarGroups<TRow extends SidebarRowLike>({
                 {pool.displayName}
               </span>
               <span className="shrink-0 tabular-nums text-muted-foreground">
-                {!pool.enabled ? `${gt("Off")} · ` : ""}
+                {!pool.enabled ? `${gt`Off`} · ` : ""}
                 {readyCount}/{memberRows.length}
               </span>
             </CollapsibleTrigger>
@@ -153,7 +153,7 @@ export function ProviderPoolSidebarGroups<TRow extends SidebarRowLike>({
               aria-hidden
               className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
             />
-            <span className="min-w-0 flex-1 truncate">{gt("Unpooled")}</span>
+            <span className="min-w-0 flex-1 truncate">{gt`Unpooled`}</span>
             <span className="shrink-0 tabular-nums text-muted-foreground">
               {unpooledRows.length}
             </span>

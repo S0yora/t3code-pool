@@ -134,7 +134,7 @@ export function PoolConnectSyncCoordinator() {
       if (synced) {
         toastManager.add({
           type: "success",
-          title: gt("Synced providers from {source}", { source: synced.source }),
+          title: gt`Synced providers from ${{ source: synced.source }}`,
           description: synced.detail,
         });
       }
