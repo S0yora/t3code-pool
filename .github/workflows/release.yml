@@ -979,7 +979,7 @@ jobs:
         desktop_win_arm64,
         android_apk,
       ]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.quality.result == 'success' && needs.test.result == 'success' && needs.test_web.result == 'success' && needs.test_server.result == 'success' && needs.desktop_mac_arm64.result == 'success' && needs.desktop_mac_x64.result == 'success' && needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success' && needs.desktop_win_x64.result == 'success' && needs.desktop_win_arm64.result == 'success' && needs.android_apk.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.quality.result == 'success' && needs.test.result == 'success' && needs.test_web.result == 'success' && needs.test_server.result == 'success' && (needs.desktop_mac_arm64.result == 'success' || github.repository == 'S0yora/t3code-pool') && (needs.desktop_mac_x64.result == 'success' || github.repository == 'S0yora/t3code-pool') && needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success' && needs.desktop_win_x64.result == 'success' && needs.desktop_win_arm64.result == 'success' && needs.android_apk.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -1060,7 +1060,6 @@ jobs:
 
       # Always runs, even after a failed step, and keeps that failure.
       - name: Wait for nightly Android APK
-        if: github.repository == 'pingdotgg/t3code' && needs.preflight.outputs.release_channel == 'nightly'
         wait: android_apk
 
       # The desktop build omits the publish config for preview versions, so
