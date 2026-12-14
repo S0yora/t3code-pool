@@ -549,7 +549,10 @@ export function AddProviderInstanceDialog({
           />
         ) : (
           <>
-            <WizardPanel className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}>
+            <WizardPanel
+              deferResize
+              className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}
+            >
               <div className={cn("grid gap-2", wizardStep !== 0 && "hidden")}>
                 <div id="add-instance-driver-label" className="text-sm font-medium text-foreground">
                   {gt({ context: "wizard step" })`Provider`}

@@ -41,7 +41,7 @@ export function ProviderWizardAuthenticationStep({
 
   return (
     <>
-      <WizardPanel className="min-h-72">
+      <WizardPanel deferResize className="min-h-72">
         <SettingsGroup variant="plain">
           {provider?.setup?.canInstall ? (
             // Installs the provider's CLI first when it is missing, then signs in.

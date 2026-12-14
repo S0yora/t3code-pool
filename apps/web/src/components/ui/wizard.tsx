@@ -139,10 +139,12 @@ export function WizardSteps({
 export function WizardPanel({
   children,
   holdHeight = false,
+  deferResize = false,
   className,
 }: {
   readonly children: ReactNode;
   readonly holdHeight?: boolean;
+  readonly deferResize?: boolean;
   readonly className?: string;
 }) {
   return (
@@ -152,7 +154,9 @@ export function WizardPanel({
     >
       <ScrollArea>
         <div className={cn("px-6 py-5", className)}>
-          <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
+          <AnimatedHeight holdHeight={holdHeight} deferResize={deferResize}>
+            {children}
+          </AnimatedHeight>
         </div>
       </ScrollArea>
     </div>

@@ -129,7 +129,7 @@ export function AddCodexAccountDialog({
           title={instanceId ? displayName : gt`Add ChatGPT account`}
           description={gt`Each account has its own Codex instance and sign-in. Choose the other account on the sign-in page.`}
         />
-        <WizardPanel>
+        <WizardPanel deferResize>
           {instanceId ? (
             provider?.setup ? (
               renderSetup(instanceId, provider)

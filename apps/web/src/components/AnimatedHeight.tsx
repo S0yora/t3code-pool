@@ -6,9 +6,11 @@ const HEIGHT_TRANSITION_FALLBACK_MS = 250;
 export function AnimatedHeight({
   children,
   holdHeight = false,
+  deferResize = false,
 }: {
   readonly children: ReactNode;
   readonly holdHeight?: boolean;
+  readonly deferResize?: boolean;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [heightState, setHeightState] = useState<{
@@ -59,9 +61,8 @@ export function AnimatedHeight({
         secondFrameId = null;
       }
     };
-    const updateHeightAfterPaint = () => {
+    const queueHeightMeasurement = () => {
       cancelPendingFrames();
-      updateHeight();
       firstFrameId = window.requestAnimationFrame(() => {
         firstFrameId = null;
         updateHeight();
@@ -72,13 +73,19 @@ export function AnimatedHeight({
       });
     };
 
-    updateHeightAfterPaint();
-    const stopObserving = observeResize(element, updateHeightAfterPaint);
+    updateHeight();
+    queueHeightMeasurement();
+    const stopObserving = observeResize(element, () => {
+      // A height change inside a scroll viewport can resize that viewport again.
+      // Let the browser finish the observer pass before changing its layout.
+      if (!deferResize) updateHeight();
+      queueHeightMeasurement();
+    });
     return () => {
       stopObserving();
       cancelPendingFrames();
     };
-  }, [holdHeight]);
+  }, [deferResize, holdHeight]);
 
   return (
     <div
