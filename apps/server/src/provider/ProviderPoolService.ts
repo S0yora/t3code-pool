@@ -80,6 +80,15 @@ function isForeignOsPath(value: string, targetPlatform: NodeJS.Platform): boolea
   if (targetPlatform === "win32") {
     return trimmed.startsWith("/") || trimmed.startsWith("~/");
   }
+  // Both Linux and macOS use POSIX separators, but their home roots and
+  // platform-specific app/package locations are not interchangeable.
+  if (targetPlatform === "darwin" && /^\/(?:home|snap)(?:\/|$)/.test(trimmed)) return true;
+  if (
+    targetPlatform === "linux" &&
+    /^\/(?:Users|Applications|opt\/homebrew)(?:\/|$)/.test(trimmed)
+  ) {
+    return true;
+  }
   return /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith("\\\\") || trimmed.includes("\\");
 }
 
@@ -97,11 +106,14 @@ export function mergePulledProviderInstances(
   const merged: Record<string, ProviderInstanceConfig> = { ...localInstances };
   for (const [instanceId, pulled] of Object.entries(pulledInstances)) {
     const local = localInstances[instanceId];
-    if (!isPlainRecord(pulled.config)) {
+    if (pulled.config !== undefined && !isPlainRecord(pulled.config)) {
       merged[instanceId] = pulled;
       continue;
     }
-    const localConfig = isPlainRecord(local?.config) ? local.config : undefined;
+    // The hub can omit an empty config. A local path still belongs to this
+    // device, but never inherit it if a different driver now owns the id.
+    const localConfig =
+      local?.driver === pulled.driver && isPlainRecord(local.config) ? local.config : undefined;
     const sanitizedConfig: Record<string, unknown> = { ...pulled.config };
     for (const key of LOCAL_ONLY_PATH_KEYS) {
       const localValue = localConfig?.[key];
@@ -114,10 +126,10 @@ export function mergePulledProviderInstances(
         delete sanitizedConfig[key];
       }
     }
-    merged[instanceId] = {
-      ...pulled,
-      config: sanitizedConfig,
-    };
+    merged[instanceId] =
+      pulled.config === undefined && Object.keys(sanitizedConfig).length === 0
+        ? pulled
+        : { ...pulled, config: sanitizedConfig };
   }
   return merged as Record<ProviderInstanceId, ProviderInstanceConfig>;
 }

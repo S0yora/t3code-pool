@@ -336,6 +336,45 @@ describe("ProviderPoolService", () => {
       | undefined;
     expect(winCfg?.binaryPath).toBeUndefined();
     expect(winCfg?.homePath).toBeUndefined();
+
+    const codex = ProviderDriverKind.make("codex");
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const localPaths = {
+      binaryPath: "/opt/homebrew/bin/codex",
+      shadowHomePath: "/Users/local/.codex-work",
+    };
+    const onMac = ProviderPoolService.mergePulledProviderInstances(
+      {
+        work: { driver: codex, config: { ...localPaths, launchArgs: "--old" } },
+        reused: { driver: codex, config: localPaths },
+      },
+      {
+        work: { driver: codex, displayName: "Work" },
+        reused: { driver: claude, config: { binaryPath: "claude" } },
+        personal: {
+          driver: codex,
+          config: {
+            binaryPath: "/home/linux/.local/bin/codex",
+            shadowHomePath: "~/.codex-t3/personal",
+            setupMode: "existing",
+          },
+        },
+      },
+      "darwin",
+    );
+    expect(onMac).toEqual({
+      work: { driver: codex, displayName: "Work", config: localPaths },
+      reused: { driver: claude, config: { binaryPath: "claude" } },
+      personal: {
+        driver: codex,
+        config: { shadowHomePath: "~/.codex-t3/personal", setupMode: "existing" },
+      },
+    });
+    const onLinux = ProviderPoolService.mergePulledProviderInstances({}, onMac, "linux");
+    expect(onLinux["work" as ProviderInstanceId]?.config).toEqual({});
+    expect(onLinux["personal" as ProviderInstanceId]).toEqual(
+      onMac["personal" as ProviderInstanceId],
+    );
   });
 
   it.effect(
