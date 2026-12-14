@@ -686,9 +686,7 @@ jobs:
       rust_target: aarch64-apple-darwin
       resource_key: darwin-arm64
       cli_archive: true
-      launch_check: ${{ github.repository == 'pingdotgg/t3code' }}
-      # desktop_mac_x64 saves the shared pnpm store; this job finishes last.
-      save_pnpm_store: false
+      launch_check: true
 
   desktop_mac_x64:
     name: Desktop macOS x64
@@ -706,12 +704,13 @@ jobs:
       relay_url: ${{ needs.relay_public_config.outputs.relay_url }}
       relay_client_tracing: ${{ needs.relay_public_config.outputs.has_tracing == 'true' }}
       label: macOS x64
-      runner: ${{ github.repository == 'pingdotgg/t3code' && 'macos-26' || 'macos-15' }}
+      runner: ${{ github.repository == 'pingdotgg/t3code' && 'macos-26-intel' || 'macos-15-intel' }}
       platform: mac
       target: dmg
       arch: x64
       rust_target: x86_64-apple-darwin
       resource_key: darwin-x64
+      launch_check: true
       # No CLI archive: Node single-executables are unsupported on x64 macOS
       # (the SEA docs list macOS as arm64 only) and the built binary segfaults
       # on start. The x64 desktop app is Electron and unaffected.
@@ -979,7 +978,7 @@ jobs:
         desktop_win_arm64,
         android_apk,
       ]
-    if: ${{ always() && !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.quality.result == 'success' && needs.test.result == 'success' && needs.test_web.result == 'success' && needs.test_server.result == 'success' && (needs.desktop_mac_arm64.result == 'success' || github.repository == 'S0yora/t3code-pool') && (needs.desktop_mac_x64.result == 'success' || github.repository == 'S0yora/t3code-pool') && needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success' && needs.desktop_win_x64.result == 'success' && needs.desktop_win_arm64.result == 'success' && needs.android_apk.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.quality.result == 'success' && needs.test.result == 'success' && needs.test_web.result == 'success' && needs.test_server.result == 'success' && needs.desktop_mac_arm64.result == 'success' && needs.desktop_mac_x64.result == 'success' && needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success' && needs.desktop_win_x64.result == 'success' && needs.desktop_win_arm64.result == 'success' && needs.android_apk.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -1098,13 +1097,14 @@ jobs:
                 release-assets/latest.yml
               rm -f release-assets/latest-win-x64.yml release-assets/latest-win-arm64.yml
             fi
-            if [[ -f release-assets/latest-mac.yml && -f release-assets/latest-mac-x64.yml ]]; then
-              node scripts/merge-update-manifests.ts --platform mac \
-                release-assets/latest-mac.yml \
-                release-assets/latest-mac-x64.yml \
-                release-assets/latest-mac.yml
-              rm -f release-assets/latest-mac-x64.yml
+            channel=latest
+            if [[ "${{ needs.preflight.outputs.release_channel }}" == "nightly" ]]; then
+              channel=nightly
             fi
+            mac="release-assets/$channel-mac"
+            node scripts/merge-update-manifests.ts --platform mac \
+              "$mac.yml" "$mac-x64.yml" "$mac.yml"
+            rm -f "$mac-x64.yml"
           fi
 
       # Updater manifests and blockmaps are what electron-updater consumes.
@@ -1123,8 +1123,9 @@ jobs:
           }
           alias_copy "T3-Code-${RELEASE_VERSION}-x64.exe" "T3-Code-x64.exe"
           alias_copy "T3-Code-${RELEASE_VERSION}-arm64.exe" "T3-Code-arm64.exe"
-          alias_copy "T3-Code-${RELEASE_VERSION}-arm64.dmg" "T3-Code-arm64.dmg"
-          alias_copy "T3-Code-${RELEASE_VERSION}-x64.dmg" "T3-Code-x64.dmg"
+          for arch in arm64 x64; do
+            cp "release-assets/T3-Code-${RELEASE_VERSION}-$arch.dmg" "release-assets/T3-Code-$arch.dmg"
+          done
           alias_copy "T3-Code-${RELEASE_VERSION}-amd64.deb" "T3-Code-amd64.deb"
           alias_copy "T3-Code-${RELEASE_VERSION}-arm64.deb" "T3-Code-arm64.deb"
           alias_copy "T3-Code-${RELEASE_VERSION}-android-arm64-v8a.apk" "T3-Code-android-arm64-v8a.apk"

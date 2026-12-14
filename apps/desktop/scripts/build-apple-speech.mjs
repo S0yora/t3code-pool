@@ -9,16 +9,37 @@ const hostArch = process.arch;
 // oxlint-disable-next-line t3code/no-global-process-runtime -- The Speech framework exists only in the macOS SDK.
 const hostPlatform = process.platform;
 
-const { values } = NodeUtil.parseArgs({
-  options: { output: { type: "string" }, arch: { type: "string", default: hostArch } },
-});
-// Packaging passes --output and must not ship without the helper; dev builds (or forks without Xcode 26) only lose the option.
-const allowMissing = process.env.T3CODE_ALLOW_MISSING_APPLE_SPEECH === "1";
-const required = values.output !== undefined && !allowMissing;
+// macOS 15 hosts may keep Xcode 26 alongside the system default Xcode 16.
+export function speechDeveloperDir(sdk, applications) {
+  if (Number.parseInt(sdk, 10) >= 26) return undefined;
+  const xcode =
+    applications
+      .filter((name) => /^Xcode_26(?:\.\d+)*\.app$/u.test(name))
+      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+      .at(-1) ?? applications.find((name) => name === "Xcode.app");
+  return xcode ? NodePath.join("/Applications", xcode, "Contents/Developer") : undefined;
+}
 
-if (hostPlatform !== "darwin") {
-  if (required) throw new Error("The Apple Speech helper can only be built on macOS.");
-} else {
+function speechBuildEnvironment() {
+  // Never switch the user's active Xcode or override a deliberately selected toolchain.
+  if (process.env.DEVELOPER_DIR) return process.env;
+  const sdk = NodeChildProcess.execFileSync("xcrun", ["--sdk", "macosx", "--show-sdk-version"], {
+    encoding: "utf8",
+  });
+  const dir = speechDeveloperDir(sdk, NodeFS.readdirSync("/Applications"));
+  return dir ? { ...process.env, DEVELOPER_DIR: dir } : process.env;
+}
+
+function buildAppleSpeech() {
+  const { values } = NodeUtil.parseArgs({
+    options: { output: { type: "string" }, arch: { type: "string", default: hostArch } },
+  });
+  // A packaged application always includes the helper. Development can run without dictation.
+  const required = values.output !== undefined;
+  if (hostPlatform !== "darwin") {
+    if (required) throw new Error("The Apple Speech helper can only be built on macOS.");
+    return;
+  }
   const targets = { arm64: ["arm64"], x64: ["x86_64"], universal: ["arm64", "x86_64"] }[
     values.arch
   ];
@@ -42,6 +63,7 @@ if (hostPlatform !== "darwin") {
     const temporary = `${output}.${process.pid}.tmp`;
     const slices = targets.map((target) => `${temporary}.${target}`);
     try {
+      const env = speechBuildEnvironment();
       targets.forEach((target, index) =>
         NodeChildProcess.execFileSync(
           "xcrun",
@@ -57,11 +79,12 @@ if (hostPlatform !== "darwin") {
             "-o",
             slices[index],
           ],
-          { stdio: "inherit" },
+          { stdio: "inherit", env },
         ),
       );
       NodeChildProcess.execFileSync("xcrun", ["lipo", "-create", ...slices, "-output", temporary], {
         stdio: "inherit",
+        env,
       });
       NodeFS.renameSync(temporary, output);
     } catch (cause) {
@@ -75,3 +98,5 @@ if (hostPlatform !== "darwin") {
     }
   }
 }
+
+if (import.meta.main) buildAppleSpeech();

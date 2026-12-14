@@ -8,6 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { chromium, type Browser } from "playwright-core";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
@@ -23,6 +24,8 @@ const { values } = NodeUtil.parseArgs({
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
     "artifacts-dir": { type: "string" },
+    "check-cli": { type: "boolean" },
+    "expect-version": { type: "string" },
   },
 });
 const executable = values.executable;
@@ -36,6 +39,32 @@ const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launc
 const t3Home = NodePath.join(home, "t3");
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
 NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
+// The smoke test must never install a system command or reuse a running user's Chromium profile.
+NodeFS.writeFileSync(NodePath.join(t3Home, "userdata/cli-command-first-launch"), "");
+const platform = HostProcess.Platform.defaultValue();
+const environment: NodeJS.ProcessEnv = {
+  // A fake macOS HOME has no login keychain and can block safeStorage on a dialog.
+  HOME: platform === "darwin" ? process.env.HOME : home,
+  USER: process.env.USER,
+  LOGNAME: process.env.LOGNAME,
+  SHELL: process.env.SHELL,
+  PATH: process.env.PATH,
+  LANG: process.env.LANG,
+  TMPDIR: home,
+  DISPLAY: process.env.DISPLAY,
+  XAUTHORITY: process.env.XAUTHORITY,
+  DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
+  XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+  XDG_CONFIG_HOME: NodePath.join(home, ".config"),
+  XDG_DATA_HOME: NodePath.join(home, ".local/share"),
+  CODEX_HOME: NodePath.join(home, ".codex"),
+  CLAUDE_CONFIG_DIR: NodePath.join(home, ".claude"),
+  GEMINI_CLI_HOME: home,
+  T3CODE_HOME: t3Home,
+  T3CODE_USER_DATA_DIR: NodePath.join(home, "electron"),
+  T3CODE_TELEMETRY_ENABLED: "false",
+  T3CODE_DISABLE_AUTO_UPDATE: "true",
+};
 
 // Packaged builds turn off Electron's Node inspector fuse, so Playwright's `_electron.launch`
 // (which attaches through `--inspect`) never connects. Chromium's DevTools port still works.
@@ -73,21 +102,12 @@ try {
     [
       ...(values.app ? [NodePath.resolve(values.app)] : []),
       // Linux CI runners do not allow the Chromium sandbox's user namespaces.
-      "--no-sandbox",
+      ...(platform === "linux" ? ["--no-sandbox"] : []),
       "--remote-debugging-port=0",
     ],
     {
       stdio: ["ignore", "inherit", "pipe"],
-      // HOME stays real: on macOS a fake HOME has no login keychain, and safeStorage blocks the
-      // main process on a keychain dialog. macOS keeps its Electron profile in the runner's HOME.
-      env: {
-        ...process.env,
-        XDG_CONFIG_HOME: NodePath.join(home, ".config"),
-        XDG_DATA_HOME: NodePath.join(home, ".local/share"),
-        T3CODE_HOME: t3Home,
-        T3CODE_TELEMETRY_ENABLED: "false",
-        T3CODE_DISABLE_AUTO_UPDATE: "true",
-      },
+      env: environment,
     },
   );
   const endpoint = await waitForDevToolsEndpoint(child);
@@ -114,6 +134,24 @@ try {
     throw error;
   }
   console.log("Desktop launch check passed: the app opened and showed the seeded thread.");
+  if (values["check-cli"]) {
+    step = "checking the bundled t3 launcher";
+    const output = NodeChildProcess.execFileSync(
+      NodePath.join(t3Home, "bin", "t3"),
+      ["--version"],
+      {
+        cwd: home,
+        env: environment,
+        encoding: "utf8",
+        timeout: STEP_TIMEOUT_MS,
+      },
+    ).trim();
+    const version = /^t3 v(\S+)$/mu.exec(output)?.[1];
+    if (!version || (values["expect-version"] && version !== values["expect-version"])) {
+      throw new Error("The bundled CLI did not report the expected release version.");
+    }
+    console.log("Bundled CLI check passed:", output);
+  }
 } catch (error) {
   console.error(`Desktop launch check failed while ${step}.`);
   NodeFS.mkdirSync(artifactsDir, { recursive: true });
@@ -135,7 +173,10 @@ try {
     const exited = new Promise((resolve) => child?.once("exit", resolve));
     child.kill("SIGTERM");
     await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
-    child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await exited;
+    }
   }
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 }
