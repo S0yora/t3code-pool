@@ -21,6 +21,16 @@ type Environment = Readonly<Record<string, string | undefined>>;
 
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
 
+/** Resolve once at build time; a user's shell or open project must never switch update sources. */
+export function releaseRepository(env: Environment): string {
+  const repository = env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() || env.GITHUB_REPOSITORY?.trim();
+  if (!repository) return "";
+  if (!/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/u.test(repository) || /\/\.{1,2}$/u.test(repository)) {
+    throw new Error("Expected an owner/repository for release updates.");
+  }
+  return repository;
+}
+
 export function loadRepoEnv({
   baseEnv = process.env,
   repoRoot = REPO_ROOT,

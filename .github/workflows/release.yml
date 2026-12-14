@@ -24,6 +24,11 @@ on:
         description: "Stable version override (for example 1.2.3). Defaults to the version the latest nightly previewed."
         required: false
         type: string
+      stage_draft:
+        description: "Pool fork: hold this stable release for inspection before publishing"
+        required: false
+        default: false
+        type: boolean
 
 # Serialize nightlies (scheduled and manual) so overlapping runs cannot build
 # the same commit twice or publish out of order. Stable tag releases get their
@@ -90,6 +95,13 @@ jobs:
                 ? dispatchChannel
                 : 'stable';
 
+            if (context.payload.inputs?.stage_draft === "true" && (
+              context.payload.repository.full_name !== "S0yora/t3code-pool" ||
+              releaseChannel !== "stable" ||
+              !/^v?\d+\.\d+\.\d+$/.test(process.env.DISPATCH_VERSION || "")
+            )) {
+              throw new Error("Draft staging requires an explicit stable version on the pool fork.");
+            }
             await assertReleaseSource({ github, context, releaseChannel });
 
             if (context.eventName === 'schedule') {
@@ -1212,8 +1224,8 @@ jobs:
           body_path: ${{ hashFiles('release-notes.md') != '' && 'release-notes.md' || '' }}
           previous_tag: ${{ needs.preflight.outputs.previous_tag }}
           prerelease: ${{ needs.preflight.outputs.is_prerelease }}
-          draft: ${{ needs.preflight.outputs.is_prerelease }}
-          make_latest: ${{ needs.preflight.outputs.make_latest }}
+          draft: ${{ needs.preflight.outputs.is_prerelease == 'true' || (github.repository == 'S0yora/t3code-pool' && inputs.stage_draft) }}
+          make_latest: ${{ github.repository == 'S0yora/t3code-pool' && inputs.stage_draft && 'false' || needs.preflight.outputs.make_latest }}
           files: ${{ steps.release_files.outputs.files }}
           fail_on_unmatched_files: true
           token: ${{ github.token }}
@@ -1228,8 +1240,8 @@ jobs:
           generate_release_notes: ${{ needs.preflight.outputs.release_channel != 'preview' }}
           body_path: ${{ needs.preflight.outputs.release_channel == 'preview' && 'release-notes.md' || '' }}
           prerelease: ${{ needs.preflight.outputs.is_prerelease }}
-          draft: ${{ needs.preflight.outputs.is_prerelease }}
-          make_latest: ${{ needs.preflight.outputs.make_latest }}
+          draft: ${{ needs.preflight.outputs.is_prerelease == 'true' || (github.repository == 'S0yora/t3code-pool' && inputs.stage_draft) }}
+          make_latest: ${{ github.repository == 'S0yora/t3code-pool' && inputs.stage_draft && 'false' || needs.preflight.outputs.make_latest }}
           files: ${{ steps.release_files.outputs.files }}
           fail_on_unmatched_files: true
           token: ${{ github.token }}

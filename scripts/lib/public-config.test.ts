@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { loadRepoEnv } from "./public-config.ts";
+import { loadRepoEnv, releaseRepository } from "./public-config.ts";
 
 const temporaryDirectories: string[] = [];
 
@@ -12,6 +12,22 @@ afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) {
     NodeFS.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+describe("releaseRepository", () => {
+  it("pins a build to its release repository, including fork builds", () => {
+    expect(releaseRepository({})).toBe("");
+    expect(releaseRepository({ GITHUB_REPOSITORY: "owner/fork" })).toBe("owner/fork");
+    expect(
+      releaseRepository({
+        GITHUB_REPOSITORY: "owner/fork",
+        T3CODE_DESKTOP_UPDATE_REPOSITORY: "org/distribution",
+      }),
+    ).toBe("org/distribution");
+    for (const invalid of ["owner/..", "owner/fork/subpath", "owner/fork?token=x"]) {
+      expect(() => releaseRepository({ GITHUB_REPOSITORY: invalid })).toThrow("owner/repository");
+    }
+  });
 });
 
 describe("loadRepoEnv", () => {

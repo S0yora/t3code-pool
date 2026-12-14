@@ -36,6 +36,10 @@ pnpm run check:desktop:mac
 
 This builds a temporary unsigned DMG, opens the app, and checks its bundled CLI. Use `pnpm run check:desktop:mac --dmg /path/to/your.dmg` to check a package you already built. Linux checks do not replace this test.
 
+## Stable release review
+
+On the fork, run **Release** from the default branch with `channel=stable`, an unused version and `stage_draft=true`. Inspect the stable draft, both macOS launch checks and all update manifests before publishing it as latest. Preview artifacts are not stable releases.
+
 ## Android signing secrets
 
 Repository secrets used by `.github/workflows/release.yml`:
