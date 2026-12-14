@@ -691,7 +691,7 @@ jobs:
       relay_url: ${{ needs.relay_public_config.outputs.relay_url }}
       relay_client_tracing: ${{ needs.relay_public_config.outputs.has_tracing == 'true' }}
       label: macOS arm64
-      runner: ${{ github.repository == 'pingdotgg/t3code' && 'macos-26' || 'macos-15' }}
+      runner: macos-26
       platform: mac
       target: dmg
       arch: arm64
