@@ -61,6 +61,9 @@ import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearch
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
+import { CodexSetupModeRow, type CodexSetupMode } from "./CodexSetupModeRow";
+import { providerAccountProfile } from "./providerAccountProfile";
+import { ProviderAccountProfileRow } from "./ProviderAccountProfileRow";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
@@ -152,7 +155,7 @@ interface AddProviderInstanceDialogProps {
   readonly onCreated?: (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => void;
   /** Opens with "Show more" expanded, so the ACP Registry search is in view. */
   readonly showMoreProviders?: boolean;
-  /** False leaves out the link to connect a ChatGPT account, as the Welcome page does. */
+  /** Welcome handles ChatGPT separately and only offers the CLI wizard. */
   readonly offerChatGptAccount?: boolean;
 }
 
@@ -174,6 +177,8 @@ export function AddProviderInstanceDialog({
 
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
+  const [codexMode, setCodexMode] = useState<CodexSetupMode>("managed");
+  const [separateByDriver, setSeparateByDriver] = useState<Record<string, boolean>>({});
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
   const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter((option) =>
@@ -382,18 +387,48 @@ export function AddProviderInstanceDialog({
 
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
+  const canChooseCodexMode =
+    driver === "codex" && offerChatGptAccount && !driverLocks?.configKeys.has("setupMode");
+  const managedCodex = canChooseCodexMode && codexMode === "managed";
+  const profile = managedCodex
+    ? undefined
+    : providerAccountProfile(driver, instanceId, configDraft, driverLocks?.configKeys);
+  const separate = separateByDriver[driver] ?? true;
+  const setSeparate = (checked: boolean) => {
+    setSeparateByDriver((previous) => ({ ...previous, [driver]: checked }));
+  };
+  // Derive the suggestion from the current identity: going back to rename an
+  // account should not keep the previous id's profile. Never rewrite a custom path.
+  const runtimeDraft =
+    profile && separate ? { ...configDraft, [profile.key]: profile.path } : configDraft;
+  const setRuntimeDraft = (next: Record<string, unknown> | undefined) => {
+    if (profile && separate) {
+      if (next?.[profile.key] === profile.path) {
+        const { [profile.key]: _suggestion, ...fields } = next;
+        setConfigDraft(fields);
+        return;
+      }
+      if (!next?.[profile.key]) setSeparate(false);
+    }
+    setConfigDraft(next);
+  };
 
   // `signIn` moves on to the new instance's sign-in instead of closing, as Sign in to Codex does.
   const handleSave = async ({ signIn = false } = {}) => {
-    if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (
+      !readEnvironmentScope(environmentId, AuthProvidersManageScope) ||
+      !isManagedDriverAllowed(managedPolicy, driver)
+    )
+      return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
-    const config =
-      driver === "codex"
-        ? { ...configByDriver[driver], setupMode: "existing" }
-        : (configByDriver[driver] ?? {});
+    const config = managedCodex
+      ? { setupMode: "managed" }
+      : driver === "codex" && !driverLocks?.configKeys.has("setupMode")
+        ? { ...runtimeDraft, setupMode: "existing" }
+        : runtimeDraft;
     const hasConfig = Object.keys(config).length > 0;
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
 
@@ -447,7 +482,7 @@ export function AddProviderInstanceDialog({
     else navigateToStep(wizardStep + 1);
   };
 
-  if (addingChatGptAccount) {
+  if (addingChatGptAccount && canChooseCodexMode) {
     return (
       <AddManagedCodexAccountDialog
         environmentId={environmentId}
@@ -511,6 +546,13 @@ export function AddProviderInstanceDialog({
                   onValueChange={selectDriver}
                   aria-labelledby="add-instance-driver-label"
                 />
+                {canChooseCodexMode && wizardStep === 0 ? (
+                  <CodexSetupModeRow
+                    mode={codexMode}
+                    disabled={isSaving || !canManageProviders}
+                    onChange={setCodexMode}
+                  />
+                ) : null}
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
               </div>
 
@@ -733,17 +775,35 @@ export function AddProviderInstanceDialog({
 
               {!isAcpRegistry && driverSettingsFields.length > 0 ? (
                 <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
-                  <ProviderSettingsForm
-                    definition={driverOption}
-                    value={configDraft}
-                    idPrefix={`add-provider-${driver}`}
-                    variant="settings"
-                    onChange={setConfigDraft}
-                    managed={
-                      driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }
-                    }
-                    environmentId={environmentId}
-                  />
+                  {canChooseCodexMode && wizardStep === 2 ? (
+                    <CodexSetupModeRow
+                      mode={codexMode}
+                      disabled={isSaving || !canManageProviders}
+                      onChange={setCodexMode}
+                    />
+                  ) : null}
+                  {profile ? (
+                    <ProviderAccountProfileRow
+                      profile={profile}
+                      enabled={separate}
+                      disabled={isSaving || !canManageProviders}
+                      onChange={setSeparate}
+                    />
+                  ) : null}
+                  {managedCodex ? null : (
+                    <ProviderSettingsForm
+                      key={driver}
+                      definition={driverOption}
+                      value={runtimeDraft}
+                      idPrefix={`add-provider-${driver}`}
+                      variant="settings"
+                      onChange={setRuntimeDraft}
+                      managed={
+                        driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }
+                      }
+                      environmentId={environmentId}
+                    />
+                  )}
                 </SettingsGroup>
               ) : !isAcpRegistry && wizardStep === 2 ? (
                 <div className="grid gap-2">
@@ -774,7 +834,7 @@ export function AddProviderInstanceDialog({
                   <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
                     <T>Configure manually</T>
                   </Button>
-                  {offerChatGptAccount && !driverLocks?.configKeys.has("setupMode") ? (
+                  {managedCodex ? (
                     <Button
                       size="sm"
                       disabled={!canManageProviders}

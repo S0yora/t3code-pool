@@ -20,7 +20,9 @@ mkdir -p ~/.claude_personal
 CLAUDE_CONFIG_DIR=~/.claude_personal claude auth login
 ```
 
-Add a second Claude instance in **Settings → Providers** (or **Add Claude account** on mobile) pointing **CLAUDE_CONFIG_DIR path** to `~/.claude_personal` (leave empty for the default directory). Always use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
+On desktop and web, **Settings → Providers → Add provider** suggests a separate profile under `~/.claude-t3/` for each additional Claude instance. Switch off **Separate sign-in** to reuse the default CLI profile. Existing profiles are unchanged.
+
+For an existing login, enter its **CLAUDE_CONFIG_DIR path** (for example `~/.claude_personal`) or use **Add Claude account** on mobile. Use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
 
 - Existing threads can only switch between Claude instances sharing the same config directory.
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).

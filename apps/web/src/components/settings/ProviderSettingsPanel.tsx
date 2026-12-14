@@ -1489,22 +1489,8 @@ function ProviderInstanceRow({
             environmentId={environmentId}
             instanceId={instanceId}
             provider={liveProvider}
-            mode={codexSetupMode}
             enabled={resolveProviderInstanceEnabled(instance)}
             readOnly={readOnly}
-            onModeChange={(setupMode) =>
-              actions.enableInstance(instanceId, {
-                ...instance,
-                enabled: true,
-                config: {
-                  ...(instance.config !== null && typeof instance.config === "object"
-                    ? instance.config
-                    : {}),
-                  enabled: true,
-                  setupMode,
-                },
-              })
-            }
           />
         ) : mode === "editor" && !readOnly && liveProvider?.setup?.canInstall ? (
           // The server offers install only for the default command, so no binary path is custom here.

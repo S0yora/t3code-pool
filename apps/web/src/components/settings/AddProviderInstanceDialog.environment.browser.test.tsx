@@ -86,13 +86,6 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ),
 }));
 
-vi.mock(import("./CodexSetupSection"), async (original) => ({
-  ...(await original()),
-  AddManagedCodexAccountDialog: ({ environmentId }: { environmentId: string }) => (
-    <section aria-label="Managed Codex account">{environmentId}</section>
-  ),
-}));
-
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 
 const remoteEnvironmentId = EnvironmentId.make("remote-device");
@@ -142,14 +135,24 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
-  it("opens managed ChatGPT setup from the primary Codex button", async () => {
+  it("adds a managed ChatGPT account atomically in the selected environment", async () => {
     setup();
     await using _screen = await render(dialog());
     await click("Sign in to Codex");
-    expect(document.querySelector('[aria-label="Managed Codex account"]')?.textContent).toBe(
-      "remote-device",
-    );
+    await type('input[aria-label="Account name"]', "Studio");
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
+    await click("Continue");
+    expect(settingsHooks.useMutation).toHaveBeenLastCalledWith(remoteEnvironmentId);
+    expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith({
+      operation: "create",
+      instanceId: expect.stringMatching(/^codex_/),
+      instance: {
+        driver: "codex",
+        enabled: true,
+        displayName: "ChatGPT - Studio",
+        config: { enabled: true, setupMode: "managed" },
+      },
+    });
   });
 
   it("chooses an unused identity for another account without replacing configured instances", async () => {
@@ -158,17 +161,55 @@ describe("AddProviderInstanceDialog environment routing", () => {
       providerInstances: { codex_2: { driver: "codex", enabled: false } },
     });
     await using _screen = await render(dialog());
+    await click("Existing CLI");
     await click("Configure manually");
     await click("Next");
+    expect(input("#add-provider-codex-shadowHomePath").value).toBe("~/.codex-t3/codex_3");
+    await type("#add-provider-codex-binaryPath", "/opt/homebrew/bin/codex");
+    await click("Back");
+    await type("#add-provider-instance-id", "codex_work");
+    await click("Next");
+    expect(input("#add-provider-codex-shadowHomePath").value).toBe("~/.codex-t3/codex_work");
     await click("Add instance");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
-      instanceId: "codex_3",
+      instanceId: "codex_work",
       instance: {
         driver: "codex",
         enabled: true,
         displayName: "Codex",
-        config: { setupMode: "existing" },
+        config: {
+          setupMode: "existing",
+          binaryPath: "/opt/homebrew/bin/codex",
+          shadowHomePath: "~/.codex-t3/codex_work",
+        },
+      },
+    });
+  });
+
+  it("keeps CLI drafts across setup changes without sending them to Managed", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Configure manually");
+    await type("#add-provider-label", "Lab");
+    await click("Next");
+    await click("Existing CLI");
+    await type("#add-provider-codex-homePath", "~/my-codex");
+    expect(input("#add-provider-codex-shadowHomePath").value).toBe("");
+    await click("Managed");
+    expect(document.querySelector("#add-provider-codex-homePath")).toBeNull();
+    await click("Existing CLI");
+    expect(input("#add-provider-codex-homePath").value).toBe("~/my-codex");
+    await click("Managed");
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith({
+      operation: "create",
+      instanceId: "codex_lab",
+      instance: {
+        driver: "codex",
+        displayName: "Lab",
+        enabled: true,
+        config: { setupMode: "managed" },
       },
     });
   });

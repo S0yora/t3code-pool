@@ -352,7 +352,7 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));
     await expect.element(page.getByRole("button", { name: "Reconnect account" })).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Use existing CLI" }).element());
+    await userEvent.click(page.getByRole("button", { name: "Existing CLI" }).element());
 
     expect(state.mutateProviderInstance).toHaveBeenCalledWith(
       {
@@ -366,6 +366,35 @@ describe("EnvironmentProviderSettings routing", () => {
       },
       {},
     );
+  });
+
+  it("switches only the selected account to Managed without enabling it or losing CLI settings", async () => {
+    await setup();
+    const codex = ProviderDriverKind.make("codex");
+    const config = {
+      homePath: "~/work",
+      binaryPath: "/opt/homebrew/bin/codex",
+      launchArgs: "--quiet",
+      setupMode: "existing",
+    };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: codex, config: { homePath: "~/personal" } },
+        [customId]: { driver: codex, enabled: false, config },
+      },
+    };
+    await using _screen = await render(panel({ targetInstanceId: customId }));
+    await userEvent.click(page.getByRole("button", { name: "Managed", exact: true }).element());
+    expect(state.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith(
+      {
+        operation: "upsert",
+        instanceId: customId,
+        instance: { driver: codex, enabled: false, config: { ...config, setupMode: "managed" } },
+      },
+      {},
+    );
+    expect(state.refresh).not.toHaveBeenCalled();
   });
 });
 

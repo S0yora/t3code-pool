@@ -4,7 +4,7 @@ T3 Code runs OpenAI's Codex CLI on your environment and uses the CLI's own sign-
 
 ## Set up Codex
 
-Click **Set up** next to Codex on the Welcome page, or **Add provider → Codex → Sign in to Codex** in **Settings → Providers**. T3 Code installs the Codex CLI if it is missing, then signs you in.
+Click **Set up** on the Welcome page or open **Settings → Providers → Add provider → Codex**. Choose **Managed** to connect a ChatGPT account, or **Existing CLI** to use a Codex installation on the selected environment. You can switch modes in the provider's **Setup** section without losing custom CLI settings.
 
 - **Same computer**: OpenAI's sign-in page opens in your browser. Sign in with your ChatGPT account and T3 Code updates.
 - **Another device**: T3 Code shows a code. Open the link, enter the code, and sign in. The first time, turn on device code sign-in in your ChatGPT security settings.
@@ -15,7 +15,9 @@ If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_
 
 ## Use multiple accounts
 
-Configure multiple CLI logins with a **shadow home** so work and personal accounts can continue the same threads:
+Additional CLI instances start with **Separate sign-in** on. T3 Code suggests a private **Shadow home path** under `~/.codex-t3/` on the selected environment. Sessions and configuration stay shared, but each account signs in separately. Turn it off to reuse the default CLI profile. Existing instances keep their paths.
+
+To use an account you already signed into elsewhere, choose **Configure manually** and enter its shadow home. For example:
 
 ```bash
 mkdir -p ~/.codex_personal
@@ -37,7 +39,7 @@ To switch accounts mid-thread, pick another compatible Codex instance sharing th
 
 ## Connect a ChatGPT account
 
-T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open **Settings → Providers → Add provider → Codex** and choose **Connect a ChatGPT account instead**. Connections you made earlier keep working as before.
+Open **Settings → Providers → Add provider → Codex**, select **Managed**, then click **Sign in to Codex**. Give the account a name and sign in with ChatGPT. No CLI path is required.
 
 - Manage shared usage and credits through **Manage usage** in T3 Code.
 - **Remote sign-in**: If sign-in doesn't return automatically, paste the full `localhost` redirect URL into the sign-in panel.

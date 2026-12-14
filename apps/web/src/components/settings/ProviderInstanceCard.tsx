@@ -72,6 +72,9 @@ import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayo
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
+import { CodexSetupModeRow } from "./CodexSetupModeRow";
+import { providerAccountProfile } from "./providerAccountProfile";
+import { ProviderAccountProfileRow } from "./ProviderAccountProfileRow";
 import {
   type CustomModelSave,
   customModelsKey,
@@ -1385,6 +1388,16 @@ export function ProviderInstanceCard({
     </>
   );
 
+  const codexMode = instance.driver === "codex" ? readCodexSetupMode(instance.config) : null;
+  const profile =
+    codexMode === "managed"
+      ? undefined
+      : providerAccountProfile(
+          instance.driver,
+          instanceId,
+          instance.config,
+          instanceLocks?.configKeys,
+        );
   const runtimeFields = driverOption ? (
     <ProviderSettingsForm
       definition={driverOption}
@@ -1463,8 +1476,20 @@ export function ProviderInstanceCard({
         ) : null}
       </SettingsSection>
 
-      {setup || environmentFields.length > 0 ? (
+      {setup || codexMode || environmentFields.length > 0 ? (
         <SettingsSection title={gt`Setup`}>
+          {codexMode ? (
+            <CodexSetupModeRow
+              mode={codexMode}
+              disabled={readOnly || managedDriverReason !== undefined}
+              managedReason={
+                instanceLocks?.configKeys.has("setupMode") ? instanceLocks.reason : undefined
+              }
+              onChange={(mode) =>
+                updateConfig(nextConfigBlobWithValue(instance.config, "setupMode", mode))
+              }
+            />
+          ) : null}
           {setup}
           {environmentFields.length > 0 ? (
             <div
@@ -1496,7 +1521,7 @@ export function ProviderInstanceCard({
         </SettingsSection>
       ) : null}
 
-      {instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed" ? (
+      {codexMode === "managed" ? (
         <div
           inert={readOnly}
           aria-disabled={readOnly || undefined}
@@ -1518,6 +1543,18 @@ export function ProviderInstanceCard({
           aria-disabled={readOnly || undefined}
           className={readOnly ? "opacity-50 select-none" : undefined}
         >
+          {profile ? (
+            <ProviderAccountProfileRow
+              profile={profile}
+              enabled={readConfigString(instance.config, profile.key) === profile.path}
+              disabled={readOnly || managedDriverReason !== undefined}
+              onChange={(separate) => {
+                const next = nextConfigBlobWithValue(instance.config, profile.key, profile.path);
+                if (!separate) delete next[profile.key];
+                updateConfig(Object.keys(next).length > 0 ? next : undefined);
+              }}
+            />
+          ) : null}
           {runtimeFields}
         </SettingsSection>
       ) : null}

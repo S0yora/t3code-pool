@@ -1,6 +1,37 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveWizardNavigation } from "./AddProviderInstanceDialog.logic";
+import { providerAccountProfile } from "./providerAccountProfile";
+
+describe("providerAccountProfile", () => {
+  it("uses portable, case-safe account paths only for additional supported CLIs", () => {
+    const codex = providerAccountProfile("codex", "work", {});
+    expect(codex).toEqual({ key: "shadowHomePath", path: "~/.codex-t3/work" });
+    expect(providerAccountProfile("codex", "Work", {})?.path.toLowerCase()).not.toBe(codex?.path);
+    expect(providerAccountProfile("claudeAgent", "work", {})).toEqual({
+      key: "homePath",
+      path: "~/.claude-t3/work",
+    });
+    expect(providerAccountProfile("codex", "codex", {})).toBeUndefined();
+    expect(providerAccountProfile("claudeAgent", "claudeAgent", {})).toBeUndefined();
+    expect(providerAccountProfile("antigravity", "work", {})).toBeUndefined();
+    expect(providerAccountProfile("codex", "../work", {})).toBeUndefined();
+  });
+
+  it("never offers to replace an explicit path or a policy-owned profile", () => {
+    const locked = new Set(["shadowHomePath"]);
+    expect(providerAccountProfile("codex", "work", {}, locked)).toBeUndefined();
+    expect(
+      providerAccountProfile("codex", "work", { homePath: "/Users/d/.codex" }),
+    ).toBeUndefined();
+    expect(
+      providerAccountProfile("codex", "work", { shadowHomePath: "~/.private" }),
+    ).toBeUndefined();
+    expect(
+      providerAccountProfile("claudeAgent", "work", { homePath: "~/.private" }),
+    ).toBeUndefined();
+  });
+});
 
 describe("resolveWizardNavigation", () => {
   const invalidId = { instanceIdError: "Instance ID is required." };
