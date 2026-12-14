@@ -512,18 +512,6 @@ export function AddProviderInstanceDialog({
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
-                {offerChatGptAccount &&
-                driver === "codex" &&
-                !driverLocks?.configKeys.has("setupMode") ? (
-                  <Button
-                    variant="ghost-muted"
-                    size="xs"
-                    className="w-fit"
-                    onClick={() => setAddingChatGptAccount(true)}
-                  >
-                    <T>Connect a ChatGPT account instead</T>
-                  </Button>
-                ) : null}
               </div>
 
               {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
@@ -786,13 +774,23 @@ export function AddProviderInstanceDialog({
                   <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
                     <T>Configure manually</T>
                   </Button>
-                  <Button
-                    size="sm"
-                    disabled={isSaving || !canManageProviders || instanceIdError !== null}
-                    onClick={() => void handleSave({ signIn: true })}
-                  >
-                    {isSaving ? gt`Adding...` : gt`Sign in to Codex`}
-                  </Button>
+                  {offerChatGptAccount && !driverLocks?.configKeys.has("setupMode") ? (
+                    <Button
+                      size="sm"
+                      disabled={!canManageProviders}
+                      onClick={() => setAddingChatGptAccount(true)}
+                    >
+                      <T>Sign in to Codex</T>
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      disabled={isSaving || !canManageProviders || instanceIdError !== null}
+                      onClick={() => void handleSave({ signIn: true })}
+                    >
+                      {isSaving ? gt`Adding...` : gt`Sign in to Codex`}
+                    </Button>
+                  )}
                 </>
               ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
                 <Button

@@ -148,7 +148,16 @@ describe("Antigravity usage limits", () => {
       {
         name: "a failed read",
         script: "echo 'Error: network unreachable' >&2; exit 1",
-        expected: { reason: "probeFailed" },
+        expected: { reason: "probeFailed", message: "Error: network unreachable" },
+      },
+      {
+        name: "an ineligible location or account",
+        script:
+          "echo 'Error: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.' >&2; exit 1",
+        expected: {
+          reason: "probeFailed",
+          message: expect.stringContaining("Eligibility check failed"),
+        },
       },
       {
         name: "an unexpected payload",

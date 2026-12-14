@@ -205,11 +205,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: UPDATE_MESSAGE,
       });
     }
+    const detailLine = stderr.text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => /^(Error|Eligibility check failed):/i.test(line));
+    const detail = detailLine ? detailLine.slice(0, 200) : undefined;
     return yield* Effect.logWarning("Antigravity usage read failed.", {
       exitCode: Number(exitCode),
+      ...(detail ? { detail } : {}),
     }).pipe(
       Effect.as(
-        makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
+        makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message: detail ?? FAILED_MESSAGE,
+        }),
       ),
     );
   });

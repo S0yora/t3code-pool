@@ -86,6 +86,13 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ),
 }));
 
+vi.mock(import("./CodexSetupSection"), async (original) => ({
+  ...(await original()),
+  AddManagedCodexAccountDialog: ({ environmentId }: { environmentId: string }) => (
+    <section aria-label="Managed Codex account">{environmentId}</section>
+  ),
+}));
+
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 
 const remoteEnvironmentId = EnvironmentId.make("remote-device");
@@ -135,6 +142,16 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("opens managed ChatGPT setup from the primary Codex button", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Sign in to Codex");
+    expect(document.querySelector('[aria-label="Managed Codex account"]')?.textContent).toBe(
+      "remote-device",
+    );
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+  });
+
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({
