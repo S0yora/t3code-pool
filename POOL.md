@@ -26,6 +26,16 @@ Fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) adding multi-acc
 - Configure executable and profile paths only when you need an override. Sync preserves local overrides and ignores paths known to belong to another operating system.
 - A pool only routes among enabled accounts for the same provider. An account on cooldown is not ready. The chat shows an account switch after the server reports it.
 
+## Check the desktop app on macOS
+
+On a Mac with the pinned Node and pnpm versions and Xcode 26, run:
+
+```bash
+pnpm run check:desktop:mac
+```
+
+This builds a temporary unsigned DMG, opens the app, and checks its bundled CLI. Use `pnpm run check:desktop:mac --dmg /path/to/your.dmg` to check a package you already built. Linux checks do not replace this test.
+
 ## Android signing secrets
 
 Repository secrets used by `.github/workflows/release.yml`:
