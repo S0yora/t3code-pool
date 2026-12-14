@@ -442,10 +442,15 @@ describe("ProviderPoolService", () => {
     const onMac = ProviderPoolService.mergePulledProviderInstances(
       {
         work: { driver: codex, config: { ...localPaths, launchArgs: "--old" } },
+        office: { driver: codex, config: { homePath: "/Users/local/.office" } },
         reused: { driver: codex, config: localPaths },
       },
       {
         work: { driver: codex, displayName: "Work" },
+        office: {
+          driver: codex,
+          config: { shadowHomePath: "~/.codex-t3/office", launchArgs: "--quiet" },
+        },
         reused: { driver: claude, config: { binaryPath: "claude" } },
         personal: {
           driver: codex,
@@ -460,6 +465,10 @@ describe("ProviderPoolService", () => {
     );
     expect(onMac).toEqual({
       work: { driver: codex, displayName: "Work", config: localPaths },
+      office: {
+        driver: codex,
+        config: { homePath: "/Users/local/.office", launchArgs: "--quiet" },
+      },
       reused: { driver: claude, config: { binaryPath: "claude" } },
       personal: {
         driver: codex,

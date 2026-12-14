@@ -120,10 +120,21 @@ export function mergePulledProviderInstances(
     const localConfig =
       local?.driver === pulled.driver && isPlainRecord(local.config) ? local.config : undefined;
     const sanitizedConfig: Record<string, unknown> = { ...pulled.config };
+    // A shadow is tied to its source home. Combining one machine's shadow
+    // with another's home could redirect an existing login to different state.
+    const hasLocalCodexHome =
+      pulled.driver === "codex" &&
+      [localConfig?.homePath, localConfig?.shadowHomePath].some(
+        (value) => typeof value === "string" && value.trim().length > 0,
+      );
     for (const key of LOCAL_ONLY_PATH_KEYS) {
       const localValue = localConfig?.[key];
       if (typeof localValue === "string" && localValue.trim().length > 0) {
         sanitizedConfig[key] = localValue;
+        continue;
+      }
+      if (hasLocalCodexHome && (key === "homePath" || key === "shadowHomePath")) {
+        delete sanitizedConfig[key];
         continue;
       }
       const pulledValue = sanitizedConfig[key];
