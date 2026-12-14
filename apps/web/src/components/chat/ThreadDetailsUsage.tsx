@@ -14,7 +14,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, limitsNotice, usageLimitDetails } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
@@ -129,7 +129,25 @@ function InstanceRows({
       />
     );
   }
-  return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
+  return (
+    <>
+      {limits.windows.map((window) => (
+        <LimitRow key={window.id} window={window} now={now} />
+      ))}
+      {usageLimitDetails(limits, now, m).map((detail) => (
+        <UsageRow
+          key={detail.id}
+          label={detail.label}
+          fill={null}
+          tone={null}
+          value={detail.value}
+          ariaValue={detail.text}
+          tooltip={<span className="text-foreground">{detail.text}</span>}
+          opensUsage
+        />
+      ))}
+    </>
+  );
 }
 
 /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */

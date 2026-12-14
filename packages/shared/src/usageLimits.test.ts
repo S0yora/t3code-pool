@@ -8,9 +8,15 @@ import {
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import {
+  collectExternalUsageLinks,
+  collectLimitNotices,
+  usageLimitDetails,
+} from "./usageLimitsCopy.ts";
 
 import {
   type LimitAccount,
+  GEMINI_API_USAGE_URL,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -20,6 +26,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  geminiCliUsageHint,
   paceOf,
   paceRemainingPercent,
   resolveNewThreadModelSelection,
@@ -236,6 +243,88 @@ describe("pools", () => {
     checkedAt,
   };
   const laptop = { entry: { target: { label: "Laptop" } } };
+
+  it("shows count-only Gemini quotas in pools and /usage-limits without inventing percentages", () => {
+    const counts = [
+      { id: "gemini-weekly", label: "Gemini · Weekly", remaining: 0 },
+      { id: "3p-5h", label: "Claude · 5-hour", remaining: 12, resetsAt: window.resetsAt },
+    ];
+    const limits = { checkedAt, windows: [], counts };
+    const instance = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      instanceId: ProviderInstanceId.make("agy"),
+      usageLimits: limits,
+    });
+    const input = new Map([
+      [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [instance] } }],
+    ]);
+    const pool = collectLimitPools(collectLimitAccounts(input), now)[0];
+    expect(pool?.windows).toEqual([]);
+    expect(pool?.accounts[0]?.limits).toEqual(limits);
+    expect(collectLimitNotices(input)).toEqual([]);
+    const report = collectProviderUsageLimits(instance.instanceId, [instance], [], now);
+    expect(report?.accounts[0]?.limits).toEqual(limits);
+    expect(usageLimitDetails(limits, now).map(({ text }) => text)).toEqual([
+      "Gemini · Weekly · 0 left",
+      "Claude · 5-hour · 12 left · resets in 2h 0m",
+    ]);
+    expect(exhaustedUsageWindow(instance, now, "gemini-pro")).toEqual(counts[0]);
+    expect(exhaustedUsageWindow(instance, now, "gpt-6")).toBeUndefined();
+    const stale = { ...limits, stale: true as const };
+    expect(usageLimitDetails(stale, now)[0]?.label).toBe("May be stale");
+    expect(
+      exhaustedUsageWindow({ ...instance, usageLimits: stale }, now, "gemini-pro"),
+    ).toBeUndefined();
+  });
+
+  it("only hints /stats model for the official Gemini CLI, not a local replacement", () => {
+    const driver = ProviderDriverKind.make("acpRegistry");
+    const agent = provider({ driver, instanceId: ProviderInstanceId.make("gemini") });
+    const check = (config: unknown) =>
+      geminiCliUsageHint(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [agent],
+                settings: { providerInstances: { [agent.instanceId]: { driver, config } } },
+              },
+            },
+          ],
+        ]),
+      );
+    expect(check({ agentId: "gemini" })).toEqual({ label: "Gemini CLI", command: "/stats model" });
+    expect(check({ agentId: "gemini", source: "local" })).toBeNull();
+    expect(check({ agentId: "gemini", commandPath: "/custom" })).toBeNull();
+    expect(check({ agentId: "other" })).toBeNull();
+  });
+
+  it("links to Gemini project usage before OAuth without a duplicate warning", () => {
+    const externalUsage = {
+      label: "Google AI Studio",
+      url: GEMINI_API_USAGE_URL,
+    };
+    const instance = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      instanceId: ProviderInstanceId.make("agy"),
+      auth: { status: "unknown", type: "gemini-api-key" },
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        externalUsage,
+        unavailable: { reason: "unsupported", message: "Project quota" },
+      },
+    });
+    const input = new Map([
+      [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [instance] } }],
+    ]);
+    expect(collectLimitNotices(input)).toEqual([]);
+    expect(collectExternalUsageLinks(input)).toEqual([
+      { ...externalUsage, message: "Project quota", accounts: ["agy on Laptop"] },
+    ]);
+  });
 
   it("merges one account reported natively on two environments and by a hub into one entry", () => {
     const native = provider({

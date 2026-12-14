@@ -803,7 +803,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         });
         yield* harness.provider.snapshot.refresh;
         yield* Deferred.await(failedReadApplied);
-        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual({
+          ...limits,
+          stale: true,
+        });
         // Refreshes are serialized: this one waits out the failed read's republish, so only
         // sign-out itself can clear the published limits below.
         yield* harness.provider.snapshot.refresh;
@@ -882,6 +885,41 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* refreshUsage();
       yield* harness.provider.snapshot.refresh;
       yield* expectReads(2);
+    }),
+  );
+
+  it.effect("backs off after errors across chats but lets a user retry immediately", () =>
+    Effect.gen(function* () {
+      const reads = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        probeUsage: Ref.updateAndGet(reads, (count) => count + 1).pipe(
+          Effect.map((count): ServerProviderUsageLimits =>
+            count === 1
+              ? {
+                  checkedAt: "2026-10-09T12:00:00.000Z",
+                  windows: [],
+                  unavailable: { reason: "probeFailed" },
+                }
+              : {
+                  checkedAt: "2026-10-09T12:01:00.000Z",
+                  windows: [],
+                  counts: [{ id: "gemini-weekly", label: "Gemini · Weekly", remaining: 8 }],
+                },
+          ),
+        ),
+      });
+      const first = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits?.unavailable);
+      yield* harness.initialize;
+      yield* first;
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* harness.provider.onSessionStarted(started, "/other");
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(reads)).toBe(1);
+      const recovered = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits?.counts);
+      yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+      expect((yield* recovered)?.usageLimits?.counts?.[0]?.remaining).toBe(8);
+      expect(yield* Ref.get(reads)).toBe(2);
     }),
   );
 

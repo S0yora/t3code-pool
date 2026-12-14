@@ -19,27 +19,29 @@ import {
 } from "@t3tools/contracts";
 
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
-/** Use the same model and reset boundaries for routing and account ranking. */
-export function usageWindowsForModel(
+function activeUsageFilter(
   provider: ServerProvider | undefined,
   model: string | undefined,
   now: number,
-): readonly ServerProviderUsageWindow[] {
-  const windows = provider?.usageLimits?.windows ?? [];
+) {
   // A saved default can be an alias of the Antigravity model currently advertised.
   const slug =
     provider?.driver === "antigravity" && model !== undefined
       ? (provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model)
       : undefined;
   const family = slug?.match(/^(gemini|claude|gpt)-/)?.[1];
-  return windows.filter((window) => {
+  return (
+    window: Pick<ServerProviderUsageWindow, "id" | "resetsAt" | "providerIds" | "modelIds">,
+  ) => {
     const reset = resetMillis(window);
-    if (reset !== null && reset <= now) return false;
+    // A cached zero with no reset must not lock an account out indefinitely.
+    if (reset !== null ? reset <= now : provider?.usageLimits?.stale) return false;
     if (model === undefined) return true;
     if (window.modelIds && !window.modelIds.includes(model)) return false;
     if (window.providerIds && !window.providerIds.includes(model.split("/")[0] ?? "")) return false;
@@ -49,7 +51,16 @@ export function usageWindowsForModel(
       if (pool) return (pool === "gemini") === (family === "gemini");
     }
     return true;
-  });
+  };
+}
+
+/** Use the same model and reset boundaries for routing and account ranking. */
+export function usageWindowsForModel(
+  provider: ServerProvider | undefined,
+  model: string | undefined,
+  now: number,
+): readonly ServerProviderUsageWindow[] {
+  return provider?.usageLimits?.windows.filter(activeUsageFilter(provider, model, now)) ?? [];
 }
 
 export function exhaustedUsageWindow(
@@ -57,9 +68,15 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string,
 ) {
-  const exhausted = usageWindowsForModel(provider, model, now).filter(
-    (window) => window.usedPercent >= 100,
+  const applies = activeUsageFilter(provider, model, now);
+  const empty = provider?.usageLimits?.counts?.find(
+    (item) => item.remaining === 0 && applies(item),
   );
+  if (empty) return empty;
+  const exhausted =
+    provider?.usageLimits?.windows.filter(
+      (window) => window.usedPercent >= 100 && applies(window),
+    ) ?? [];
   if (model === undefined) return exhausted[0];
   switch (provider?.driver) {
     case "cursor": {
@@ -122,6 +139,7 @@ export function resolveNewThreadModelSelection(input: {
   };
 }
 
+export const GEMINI_API_USAGE_URL = "https://aistudio.google.com/rate-limit?timeRange=last-28-days";
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded";
 /** A ChatGPT Business admin caps plan use in other apps; only the admin can raise it. */
@@ -185,10 +203,40 @@ export type LimitPresentations = ReadonlyMap<
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
-      readonly settings?: Pick<ServerSettings, "providerPools"> | undefined;
+      readonly settings?:
+        | Partial<Pick<ServerSettings, "providerPools" | "providerInstances">>
+        | undefined;
     } | null;
   }
 >;
+
+/** The registered Gemini CLI reports quota interactively, not through Antigravity's buckets. */
+export function geminiCliUsageHint(presentations: LimitPresentations) {
+  for (const { serverConfig } of presentations.values()) {
+    if (!serverConfig?.settings?.providerInstances) continue;
+    for (const provider of serverConfig.providers) {
+      if (
+        provider.driver !== "acpRegistry" ||
+        !provider.enabled ||
+        !provider.installed ||
+        !isProviderAvailable(provider) ||
+        provider.usageLimits
+      ) {
+        continue;
+      }
+      const config = serverConfig.settings.providerInstances[provider.instanceId]?.config;
+      if (
+        Predicate.isObject(config) &&
+        config.agentId === "gemini" &&
+        (config.source === undefined || config.source === "registry") &&
+        (config.commandPath === undefined || config.commandPath === "")
+      ) {
+        return { label: "Gemini CLI", command: "/stats model" };
+      }
+    }
+  }
+  return null;
+}
 
 export function collectExternalUsageLinks(
   presentations: LimitPresentations,
@@ -206,7 +254,12 @@ export function collectExternalUsageLinks(
   for (const presentation of presentations.values()) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const external = provider.usageLimits?.externalUsage;
-      if (external && provider.auth.status === "authenticated") {
+      // Project dashboards do not require a Google OAuth session in Antigravity.
+      const projectLink =
+        provider.driver === "antigravity" &&
+        provider.auth.type === "gemini-api-key" &&
+        external?.url === GEMINI_API_USAGE_URL;
+      if (external && (provider.auth.status === "authenticated" || projectLink)) {
         const account = accountLabel(
           provider.displayName ?? provider.instanceId,
           presentation.entry.target.label,
@@ -918,14 +971,14 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? "Could not read limits.";
   }
-  return limits.windows.length === 0 ? "No limits reported." : null;
+  return limits.windows.length === 0 && !limits.counts?.length ? "No limits reported." : null;
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {
   return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
 }
 
-function resetMillis(window: ServerProviderUsageWindow): number | null {
+function resetMillis(window: Pick<ServerProviderUsageWindow, "resetsAt">): number | null {
   if (window.resetsAt === undefined) return null;
   const at = Date.parse(window.resetsAt);
   return Number.isFinite(at) ? at : null;
@@ -978,7 +1031,7 @@ export type ResetCountdown =
   | { readonly kind: "in"; readonly ms: number };
 
 export function resetCountdown(
-  window: ServerProviderUsageWindow,
+  window: Pick<ServerProviderUsageWindow, "resetsAt">,
   now: number,
 ): ResetCountdown | null {
   const resetsAt = resetMillis(window);
@@ -1164,7 +1217,9 @@ export function collectProviderUsageLimits(
   const nativeAccountKeys = new Set(
     native.flatMap(({ usage: { provider, limits } }) => {
       const key = resolveKey(nativeReport(provider));
-      return key && limits.windows.length && !limits.unavailable ? [key] : [];
+      return key && (limits.windows.length || limits.counts?.length) && !limits.unavailable
+        ? [key]
+        : [];
     }),
   );
   const accounts: Array<UsageLimitsReport["accounts"][number]> = [];

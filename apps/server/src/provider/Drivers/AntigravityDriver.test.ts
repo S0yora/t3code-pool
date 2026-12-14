@@ -363,7 +363,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     for (const launch of launches) {
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
-      // `agy usage` keeps its home so later reads reuse the copied token.
+      // The per-instance usage home persists; the probe cleans up its temporary token.
       if (launch.cwd && launch.args[0] !== "usage")
         expect(yield* fs.exists(launch.cwd)).toBe(false);
     }
@@ -1368,6 +1368,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       });
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
+      expect(snapshot.auth.type).toBe("gemini-api-key");
+      expect(snapshot.usageLimits?.externalUsage).toEqual({
+        label: "Google AI Studio",
+        url: "https://aistudio.google.com/rate-limit?timeRange=last-28-days",
+      });
+      expect(snapshot.usageLimits?.unavailable?.message).toContain("project");
       expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
       expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
       yield* h.assertClosed;

@@ -5,6 +5,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  geminiCliUsageHint,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -43,6 +44,7 @@ import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } fr
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
+  usageLimitDetails,
   cursorUsageWindowDetails,
   formatDuration,
   formatResetsIn,
@@ -949,6 +951,22 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
           />
         );
       })}
+      {pool.accounts.map((account) =>
+        usageLimitDetails(account.limits, now, m).map((detail) => (
+          <div
+            key={`${account.key}:${detail.id}`}
+            className="flex flex-wrap items-baseline gap-x-2 px-1 text-xs text-muted-foreground tabular-nums"
+          >
+            {pool.accounts.length > 1 || (account.displayName && account.displayName !== label) ? (
+              <AccountName
+                account={account}
+                className="min-w-0 truncate font-medium text-foreground"
+              />
+            ) : null}
+            <span className="min-w-0 break-words">{detail.text}</span>
+          </div>
+        )),
+      )}
     </section>
   );
 }
@@ -969,9 +987,11 @@ export function UsageLimitsPooled({
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+  const geminiCli = geminiCliUsageHint(presentations);
   return (
     <div className="flex flex-col gap-8">
-      {pools.length === 0 &&
+      {!geminiCli &&
+      pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
@@ -1057,6 +1077,11 @@ export function UsageLimitsPooled({
           </Button>
         </section>
       ))}
+      {geminiCli ? (
+        <p className="text-sm text-muted-foreground">
+          {geminiCli.label} · <code className="text-foreground">{geminiCli.command}</code>
+        </p>
+      ) : null}
       <LimitNotices notices={notices} />
     </div>
   );

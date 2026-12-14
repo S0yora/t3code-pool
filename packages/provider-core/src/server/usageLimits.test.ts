@@ -108,7 +108,26 @@ describe("resolveUsageLimitsAfterProbe", () => {
     const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
     const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
     const needsAccess = { checkedAt, windows: [], needsUsageAccess: true as const };
-    expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
+    const retained = resolveUsageLimitsAfterProbe({ published, probed: failed });
+    expect(retained).toEqual({ ...published, stale: true });
+    expect(resolveUsageLimitsAfterProbe({ published: retained, probed: failed })).toBe(retained);
+    expect(resolveUsageLimitsAfterProbe({ published: retained, probed: published })).toBe(
+      published,
+    );
+    const switched = { ...failed, credentialFingerprint: "after" };
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: { ...published, credentialFingerprint: "before" },
+        probed: switched,
+      }),
+    ).toBe(switched);
+    const counts = [{ id: "gemini", label: "Gemini", remaining: 12 }];
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: { checkedAt, windows: [], counts },
+        probed: failed,
+      }),
+    ).toEqual({ checkedAt, windows: [], counts, stale: true });
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
     expect(resolveUsageLimitsAfterProbe({ published: needsAccess, probed: failed })).toBe(failed);

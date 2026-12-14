@@ -75,7 +75,39 @@ export function limitsNotice(
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? resolve(msg("Could not read limits."));
   }
-  return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
+  return limits.windows.length === 0 && !limits.counts?.length
+    ? resolve(msg("No limits reported."))
+    : null;
+}
+
+/** Non-percentage details for the usage page, thread details and /usage-limits. */
+export function usageLimitDetails(
+  limits: ServerProviderUsageLimits,
+  now: number,
+  resolve: M = mFallback,
+  staleLabel?: string,
+) {
+  if (limits.needsUsageAccess || limits.unavailable) return [];
+  const details = [];
+  if (limits.stale) {
+    const label = staleLabel ?? resolve(msg("May be stale"));
+    const value = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "short",
+      timeStyle: "short",
+    }).format(Date.parse(limits.checkedAt));
+    details.push({ id: "last-read", label, value, text: `${label} · ${value}` });
+  }
+  for (const item of limits.counts ?? []) {
+    const reset = formatResetsIn(item, now, resolve);
+    const summary = resolve(msg`${{ label: item.label }} · ${{ count: item.remaining }} left`);
+    details.push({
+      id: `count:${item.id}`,
+      label: item.label,
+      value: String(item.remaining),
+      text: reset ? `${summary} · ${reset}` : summary,
+    });
+  }
+  return details;
 }
 
 /** @public */
@@ -220,7 +252,7 @@ export function resetCreditChoices(
  * @public
  */
 export function formatResetsIn(
-  window: ServerProviderUsageWindow,
+  window: Pick<ServerProviderUsageWindow, "resetsAt">,
   now: number,
   resolve: M = mFallback,
   style: "full" | "in" | "refill" = "full",

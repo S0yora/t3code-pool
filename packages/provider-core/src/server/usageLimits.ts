@@ -85,6 +85,7 @@ export function applyUsageLimitsUpdate(input: {
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
   return {
     ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
+    ...(previous?.counts ? { counts: previous.counts } : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
@@ -118,22 +119,45 @@ export function resolveUsageLimitsAfterProbe(input: {
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
   if (
+    published?.credentialFingerprint &&
+    probed?.credentialFingerprint &&
+    published.credentialFingerprint !== probed.credentialFingerprint
+  ) {
+    return probed;
+  }
+  if (
     probed?.unavailable?.reason === "probeFailed" &&
     published &&
     !published.unavailable &&
     !published.needsUsageAccess
   ) {
-    return published;
+    // Do not advance checkedAt on failure or silently present cached values as a fresh read.
+    if (
+      !published.windows.length &&
+      !published.counts?.length &&
+      !published.zeroSpendCap &&
+      !published.resetCredits
+    ) {
+      return probed;
+    }
+    return published.stale ? published : { ...published, stale: true };
   }
   if (
     published &&
     probed &&
     !published.unavailable &&
+    !published.needsUsageAccess &&
     !probed.unavailable &&
     !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return {
+      ...probed,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(probed.counts || published.counts ? { counts: published.counts } : {}),
+      ...(probed.stale || published.stale ? { stale: published.stale } : {}),
+    };
   }
   return probed;
 }

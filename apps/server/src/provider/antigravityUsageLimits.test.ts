@@ -1,11 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { ServerProviderUsageLimits } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
+
+const decodeLimits = Schema.decodeEffect(ServerProviderUsageLimits);
 
 // Recorded from `agy usage --json` 1.5.22 (descriptions trimmed).
 const USAGE_OUTPUT = {
@@ -58,6 +62,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly enterprise?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -75,14 +80,30 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin" },
+    authMethod: input.enterprise ? "oauth-business" : "oauth-personal",
+    gcpProject: input.enterprise ? "test-project" : "",
+    gcpLocation: input.enterprise ? "test-location" : "",
+    environment: {
+      PATH: "/usr/bin:/bin",
+      AGY_ADC_AUTH: "true",
+      GEMINI_API_KEY: "not-the-oauth-identity",
+      GOOGLE_CLOUD_PROJECT: "wrong-project",
+    },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return yield* usage.probe;
+  const result = yield* usage.probe;
+  const copied = path.join(
+    profileDirectory,
+    "usage-home",
+    ".gemini",
+    "antigravity-cli",
+    "antigravity-oauth-token",
+  );
+  expect(yield* fs.exists(copied)).toBe(false);
+  return result;
 });
 
 // The fake agy is a POSIX shell script.
@@ -127,7 +148,104 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("keeps valid Gemini quotas and counts when sibling buckets are unusable", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const output = {
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                null,
+                {
+                  name: "Gemini",
+                  buckets: [
+                    {
+                      id: "gemini-5h",
+                      window: "5h",
+                      remaining_fraction: 0.75,
+                      remaining_amount: 80,
+                    },
+                    {
+                      id: "gemini-weekly",
+                      window: "weekly",
+                      remaining_fraction: null,
+                      remaining_amount: 0,
+                    },
+                    { id: "empty", remaining_fraction: null },
+                    { id: "invalid", remaining_fraction: 1.5 },
+                    { id: "disabled", remaining_fraction: 0, disabled: true },
+                    { id: "gemini-5h", remaining_fraction: 0.2 },
+                    { id: "  ", remaining_fraction: 0 },
+                  ],
+                },
+                {
+                  name: "Claude and GPT",
+                  buckets: [
+                    {
+                      id: "3p-weekly",
+                      window: "weekly",
+                      remaining_amount: 12,
+                      reset_time: "2026-12-19T12:00:00Z",
+                    },
+                    { id: "3p-5h", window: "5h", remaining_fraction: "unavailable" },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+        const limits = yield* probeWith({
+          version: "1.5.30",
+          enterprise: true,
+          script: [
+            '[ -z "$AGY_ADC_AUTH$GEMINI_API_KEY$GOOGLE_CLOUD_PROJECT" ] || exit 7',
+            'settings="$HOME/.gemini/antigravity-cli/settings.json"',
+            "grep -q 'oauth-business' \"$settings\" && grep -q 'test-project' \"$settings\" && grep -q 'test-location' \"$settings\" || exit 8",
+            `printf '%s' ${shellQuote(JSON.stringify(output))}`,
+          ].join("\n"),
+        });
+        expect(limits.windows).toEqual([
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini · 5-hour",
+            usedPercent: 25,
+            windowDurationMins: 300,
+          },
+        ]);
+        expect(limits.counts).toEqual([
+          { id: "gemini-weekly", label: "Gemini · Weekly", remaining: 0 },
+          {
+            id: "3p-weekly",
+            label: "Claude and GPT · Weekly",
+            remaining: 12,
+            resetsAt: "2026-12-19T12:00:00.000Z",
+          },
+        ]);
+        expect(yield* decodeLimits(limits)).toEqual(limits);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect.each([
+      {
+        name: "a plan without metered buckets",
+        version: "1.5.30",
+        script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Shared","buckets":[]}]}}}'`,
+        expected: { reason: "unsupported", message: expect.stringContaining("plan") },
+      },
+      {
+        name: "the ambiguous zero count reported by older CLIs",
+        version: "1.5.27",
+        script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","remaining_amount":0}]}]}}}'`,
+        expected: { reason: "unsupported", message: expect.stringContaining("1.5.28") },
+      },
+      {
+        name: "an unknown CLI error without revealing provider output",
+        script: "echo 'Error: private-response=secret-path' >&2; exit 1",
+        expected: { reason: "probeFailed", message: expect.not.stringContaining("secret-path") },
+      },
       {
         name: "a runtime older than 1.5.22",
         version: "1.5.21",
@@ -148,7 +266,7 @@ describe("Antigravity usage limits", () => {
       {
         name: "a failed read",
         script: "echo 'Error: network unreachable' >&2; exit 1",
-        expected: { reason: "probeFailed", message: "Error: network unreachable" },
+        expected: { reason: "probeFailed", message: expect.stringContaining("unreachable") },
       },
       {
         name: "an ineligible location or account",

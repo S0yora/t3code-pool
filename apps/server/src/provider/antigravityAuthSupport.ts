@@ -142,7 +142,9 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+export function antigravityProfileSettings(
+  auth: Pick<AntigravityAuthConfig, "authMethod" | "gcpProject" | "gcpLocation">,
+): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
@@ -273,7 +275,10 @@ export function antigravityUsageEnvironment(
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
-    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
+    // The quota command must not switch to a host-wide ADC identity.
+    if (key.toUpperCase() !== "AGY_ADC_AUTH" && !removedEnvironmentKeys.has(key.toUpperCase())) {
+      environment[key] = value;
+    }
   }
   return {
     ...environment,

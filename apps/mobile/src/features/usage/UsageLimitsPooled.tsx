@@ -9,6 +9,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  geminiCliUsageHint,
   paceRemainingPercent,
   remainingPercent,
   type LimitAccount,
@@ -17,6 +18,7 @@ import {
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
+  usageLimitDetails,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
@@ -471,11 +473,13 @@ export function UsageLimitsSection({
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
+  const geminiCli = geminiCliUsageHint(selected);
   const colors = useProviderColors();
   const gt = useGT();
   return (
     <View className="gap-6">
-      {pools.length === 0 &&
+      {!geminiCli &&
+      pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
@@ -539,10 +543,29 @@ export function UsageLimitsSection({
                   />
                 );
               })}
+              {pool.accounts.map((account) =>
+                usageLimitDetails(account.limits, now, m, gt`Out of date`).map((detail) => (
+                  <Text
+                    key={`${account.key}:${detail.id}`}
+                    className="px-1 text-sm text-foreground-muted tabular-nums"
+                  >
+                    {pool.accounts.length > 1 ||
+                    (account.displayName && account.displayName !== pool.label)
+                      ? `${accountName(account, m)} · `
+                      : ""}
+                    {detail.text}
+                  </Text>
+                )),
+              )}
             </View>
           </Fragment>
         );
       })}
+      {geminiCli ? (
+        <Text className="text-sm text-foreground-muted">
+          {geminiCli.label} · {geminiCli.command}
+        </Text>
+      ) : null}
       {externalLinks.map((link) => (
         <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>

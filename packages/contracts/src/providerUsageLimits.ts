@@ -47,6 +47,19 @@ export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 export const ServerProviderUsageLimits = Schema.Struct({
   checkedAt: IsoDateTime,
   windows: ForwardCompatibleArray(ServerProviderUsageWindow),
+  /** Some plans report a remaining count without a denominator. Never turn it into a percent. */
+  counts: Schema.optional(
+    ForwardCompatibleArray(
+      Schema.Struct({
+        id: TrimmedNonEmptyString,
+        label: TrimmedNonEmptyString,
+        remaining: NonNegativeInt,
+        resetsAt: Schema.optional(IsoDateTime),
+      }),
+    ),
+  ),
+  /** A refresh failed. checkedAt still belongs to the last successful read. */
+  stale: Schema.optional(Schema.Literal(true)),
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
