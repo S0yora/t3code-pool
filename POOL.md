@@ -20,6 +20,12 @@ Fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) adding multi-acc
 - **Release builds (`.github/workflows/release.yml`)**
   - Uses upstream `release.yml` to build Windows, macOS, Linux desktop apps, standalone `t3` CLI archives, `SHA256SUMS`, and a signed production Android APK (`APP_VARIANT=production`, `arm64-v8a`).
 
+## Provider setup
+
+- **Managed Codex** signs in through T3 Code. Choose **Existing CLI** to reuse a CLI setup instead. Use a separate profile for separate settings and sessions; shared sessions do not share sign-in credentials.
+- Configure executable and profile paths only when you need an override. Sync preserves local overrides and ignores paths known to belong to another operating system.
+- A pool only routes among enabled accounts for the same provider. An account on cooldown is not ready. The chat shows an account switch after the server reports it.
+
 ## Android signing secrets
 
 Repository secrets used by `.github/workflows/release.yml`:
