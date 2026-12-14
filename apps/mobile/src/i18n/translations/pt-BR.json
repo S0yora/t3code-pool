@@ -10334,6 +10334,8 @@
   "8d4299c18369f2e4": "Esta conta não tem limites de assinatura.",
   "b44af9ec1c794684": "Não foi possível ler os limites.",
   "7f885e0e9626b3d2": "Nenhum limite informado.",
+  "82c10a877d1455e8": "Os dados podem estar desatualizados",
+  "14ee7ef93475b6cf": [["label"], " · ", ["count"], " restantes"],
   "0c6e1cc420310b66": [
     ["source"],
     ": nenhuma conta do Codex, Claude ou Grok. Ignorados: ",
@@ -10343,7 +10345,6 @@
   "ae26cde57e70ff51": [["source"], ": nenhuma conta informada."],
   "b8b564f4038a8c82": [["days"], "d ", ["hours"], "h"],
   "f721d8b0131c9d36": [["label"], " · ", ["count"], " restantes · expira em ", ["expires"]],
-  "14ee7ef93475b6cf": [["label"], " · ", ["count"], " restantes"],
   "f9caec72d5132aad": "Usar",
   "ba8e8fdf3b1af88d": [["label"], ": ", ["description"], " Isso não pode ser desfeito."],
   "749971a0806cfceb": "Nenhum crédito de redefinição guardado",

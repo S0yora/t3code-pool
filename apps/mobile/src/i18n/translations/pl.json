@@ -11112,6 +11112,8 @@
   "8d4299c18369f2e4": "To konto nie ma limitów subskrypcji.",
   "b44af9ec1c794684": "Nie udało się odczytać limitów.",
   "7f885e0e9626b3d2": "Brak zgłoszonych limitów.",
+  "82c10a877d1455e8": "Dane mogą być nieaktualne",
+  "14ee7ef93475b6cf": [["label"], " · pozostało ", ["count"]],
   "0c6e1cc420310b66": [
     ["source"],
     ": brak kont Codex, Claude lub Grok. Pominięto ",
@@ -11121,7 +11123,6 @@
   "ae26cde57e70ff51": [["source"], ": Brak zgłoszonych kont."],
   "b8b564f4038a8c82": [["days"], " dni ", ["hours"], " godz."],
   "f721d8b0131c9d36": [["label"], " · pozostało ", ["count"], " · wygasa za ", ["expires"]],
-  "14ee7ef93475b6cf": [["label"], " · pozostało ", ["count"]],
   "f9caec72d5132aad": "Użyj",
   "ba8e8fdf3b1af88d": [["label"], ": ", ["description"], " Tego nie można cofnąć."],
   "749971a0806cfceb": "Brak odłożonych kredytów resetu",

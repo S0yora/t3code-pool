@@ -10340,6 +10340,8 @@
   "8d4299c18369f2e4": "Esta cuenta no tiene límites de suscripción.",
   "b44af9ec1c794684": "No se pudieron leer los límites.",
   "7f885e0e9626b3d2": "No se informaron límites.",
+  "82c10a877d1455e8": "Puede estar desactualizado",
+  "14ee7ef93475b6cf": [["label"], " · quedan ", ["count"]],
   "0c6e1cc420310b66": [
     ["source"],
     ": no hay cuentas de Codex, Claude ni Grok. Se omitieron: ",
@@ -10349,7 +10351,6 @@
   "ae26cde57e70ff51": [["source"], ": no se informaron cuentas."],
   "b8b564f4038a8c82": [["days"], " d ", ["hours"], " h"],
   "f721d8b0131c9d36": [["label"], " · quedan ", ["count"], " · caduca en ", ["expires"]],
-  "14ee7ef93475b6cf": [["label"], " · quedan ", ["count"]],
   "f9caec72d5132aad": "Usar",
   "ba8e8fdf3b1af88d": [["label"], ": ", ["description"], " No se puede deshacer."],
   "749971a0806cfceb": "No hay créditos de restablecimiento acumulados",
