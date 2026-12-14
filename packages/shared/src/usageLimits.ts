@@ -24,22 +24,41 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+/** Use the same model and reset boundaries for routing and account ranking. */
+export function usageWindowsForModel(
+  provider: ServerProvider | undefined,
+  model: string | undefined,
+  now: number,
+): readonly ServerProviderUsageWindow[] {
+  const windows = provider?.usageLimits?.windows ?? [];
+  // A saved default can be an alias of the Antigravity model currently advertised.
+  const slug =
+    provider?.driver === "antigravity" && model !== undefined
+      ? (provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model)
+      : undefined;
+  const family = slug?.match(/^(gemini|claude|gpt)-/)?.[1];
+  return windows.filter((window) => {
+    const reset = resetMillis(window);
+    if (reset !== null && reset <= now) return false;
+    if (model === undefined) return true;
+    if (window.modelIds && !window.modelIds.includes(model)) return false;
+    if (window.providerIds && !window.providerIds.includes(model.split("/")[0] ?? "")) return false;
+    // `agy usage` meters Gemini and third-party (Claude/GPT) models separately.
+    if (family) {
+      const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+      if (pool) return (pool === "gemini") === (family === "gemini");
+    }
+    return true;
+  });
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
   model?: string,
 ) {
-  const windows = provider?.usageLimits?.windows ?? [];
-  const exhausted = windows.filter(
-    (window) =>
-      (window.usedPercent ?? 0) >= 100 &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
-      (!window.resetsAt ||
-        !Number.isFinite(Date.parse(window.resetsAt)) ||
-        Date.parse(window.resetsAt) > now),
+  const exhausted = usageWindowsForModel(provider, model, now).filter(
+    (window) => window.usedPercent >= 100,
   );
   if (model === undefined) return exhausted[0];
   switch (provider?.driver) {
@@ -48,23 +67,9 @@ export function exhaustedUsageWindow(
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
-    case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
-      });
-    }
     case "codex": {
       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
-      const hasPlanWindows = windows.some(
+      const hasPlanWindows = provider.usageLimits?.windows.some(
         (window) => window.id === "primary" || window.id === "secondary",
       );
       return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);

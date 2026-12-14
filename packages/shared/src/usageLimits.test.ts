@@ -24,6 +24,7 @@ import {
   paceRemainingPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  usageWindowsForModel,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -53,6 +54,32 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+it("ranks only active quotas for the selected Antigravity model, including its default alias", () => {
+  const gemini = { ...window, id: "gemini-5h", usedPercent: 20 };
+  const thirdParty = { ...window, id: "3p-5h", usedPercent: 95 };
+  const shared = { ...window, id: "shared", usedPercent: 10 };
+  const expired = { ...window, id: "gemini-weekly", resetsAt: new Date(now).toISOString() };
+  const agy = provider({
+    driver: ProviderDriverKind.make("antigravity"),
+    models: [
+      {
+        slug: "gemini-4-carbon",
+        name: "Gemini 4 Carbon",
+        aliases: ["antigravity-default"],
+        isCustom: false,
+        capabilities: null,
+      },
+    ],
+    usageLimits: {
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [gemini, thirdParty, shared, expired],
+    },
+  });
+  expect(usageWindowsForModel(agy, "antigravity-default", now)).toEqual([gemini, shared]);
+  expect(usageWindowsForModel(agy, "claude-opus-5-5", now)).toEqual([thirdParty, shared]);
+  expect(usageWindowsForModel(agy, undefined, now)).toEqual([gemini, thirdParty, shared]);
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
