@@ -27,6 +27,7 @@ import {
   type ProjectId,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
+  type ProviderPoolId,
   type ServerProvider,
   resolveEnvironmentMachineKind,
   resolveProjectProviderInstanceEnabled,
@@ -42,7 +43,7 @@ import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
@@ -74,7 +75,7 @@ import {
 import { useEnvironmentSessionState } from "../../state/session";
 import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { ProviderLastChecked } from "./ProviderLastChecked";
 import {
   ConnectionStatusDot,
   connectionPhaseDotClassName,
@@ -190,38 +191,9 @@ function configuredBinaryPath(config: unknown): string {
 }
 
 // Subscribe only in the label so checkedAt updates and manual refreshes do not rerender the panel.
-function ProviderLastChecked({ environmentId }: { environmentId: EnvironmentId }) {
+function EnvironmentProviderLastChecked({ environmentId }: { environmentId: EnvironmentId }) {
   const lastCheckedAt = useAtomValue(providerLastCheckedAtAtom(environmentId));
-  const lastCheckedRelative = useRelativeTimeState(lastCheckedAt);
-  const gt = useGT();
-
-  if (lastCheckedRelative.status === "missing") {
-    return null;
-  }
-
-  if (lastCheckedRelative.status === "invalid") {
-    return (
-      <span>
-        <T>Checked unavailable</T>
-      </span>
-    );
-  }
-
-  return (
-    <span>
-      {lastCheckedRelative.suffix ? (
-        <T context="the time is an elapsed time such as 5m">
-          Checked{" "}
-          <span className="font-mono tabular-nums">
-            <Var>{lastCheckedRelative.value}</Var>
-          </span>{" "}
-          ago
-        </T>
-      ) : (
-        gt`Checked ${{ time: lastCheckedRelative.value }}`
-      )}
-    </span>
-  );
+  return <ProviderLastChecked lastCheckedAt={lastCheckedAt} />;
 }
 
 const T3_CONNECT_NAME = "T3 Connect";
@@ -389,6 +361,8 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
     if (
       !target.scoped &&
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
+        searchTargetId === searchableSetting("account-pools").id ||
+        searchTargetId === searchableSetting("pool-sync").id ||
         searchTargetId === searchableSetting("usage-providers").id) &&
       !selectedEnvironmentCanRenderSettings &&
       searchableEnvironmentId !== undefined
@@ -589,6 +563,8 @@ export function EnvironmentProviderSettings({
   const canAddProvider =
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canEditPools = !readOnly && canManageProviders;
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
@@ -615,6 +591,13 @@ export function EnvironmentProviderSettings({
   });
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
+  const [poolEditor, setPoolEditor] = useState<{
+    environmentId: EnvironmentId;
+    poolId: ProviderPoolId | null;
+  } | null>(null);
+  const openPoolEditor = (poolId: ProviderPoolId | null) => {
+    if (canEditPools) setPoolEditor({ environmentId, poolId });
+  };
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
   );
@@ -1121,7 +1104,7 @@ export function EnvironmentProviderSettings({
                     {isRefreshingProviders ? (
                       gt`Refreshing providers`
                     ) : (
-                      <ProviderLastChecked environmentId={environmentId} />
+                      <EnvironmentProviderLastChecked environmentId={environmentId} />
                     )}
                   </span>
                 </Button>
@@ -1161,9 +1144,10 @@ export function EnvironmentProviderSettings({
             >
               <div className="divide-y divide-border/50">
                 <ProviderPoolSidebarGroups
+                  environmentId={environmentId}
                   rows={rows}
                   providerPools={settings.providerPools}
-                  serverProviders={serverProviders}
+                  onEditPool={canEditPools ? openPoolEditor : undefined}
                   selectedInstanceId={selectedRow?.instanceId ?? null}
                   renderRow={(row) => renderProviderInstance(row, "list")}
                 />
@@ -1206,7 +1190,12 @@ export function EnvironmentProviderSettings({
         environmentLabel={environmentLabel}
         settings={settings}
         providers={serverProviders}
-        readOnly={readOnly}
+        editable={canEditPools}
+        editingPool={poolEditor?.environmentId === environmentId ? poolEditor : null}
+        openPoolEditor={openPoolEditor}
+        closePoolEditor={() =>
+          setPoolEditor((current) => (current === poolEditor ? null : current))
+        }
       />
 
       <UsageProviderSettings

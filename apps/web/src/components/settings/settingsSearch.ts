@@ -1165,6 +1165,20 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "account-pools",
+    title: msg("Account pools"),
+    to: "/settings/providers",
+    searchTerms: [msg("Routing"), msg("Auto-failover"), msg("Round robin"), msg("Priority")],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "pool-sync",
+    title: msg("Pool sync"),
+    to: "/settings/providers",
+    searchTerms: [msg("Sync across devices"), msg("Vault passphrase"), msg("Hub URL")],
+    providerSettingsOnly: true,
+  },
+  {
     id: "usage-providers",
     title: msg("Usage providers"),
     to: "/settings/providers",

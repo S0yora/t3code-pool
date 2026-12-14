@@ -1,170 +1,146 @@
 import type {
+  EnvironmentId,
   ProviderInstanceId,
   ProviderPoolConfig,
   ProviderPoolId,
-  ServerProvider,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { ChevronRightIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { ChevronRightIcon, PencilIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const ClosedGroups = Schema.Array(Schema.String);
 
 interface SidebarRowLike {
   readonly instanceId: ProviderInstanceId;
 }
 
 export function ProviderPoolSidebarGroups<TRow extends SidebarRowLike>({
+  environmentId,
   rows,
   providerPools,
-  serverProviders,
+  onEditPool,
   selectedInstanceId,
   renderRow,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly rows: ReadonlyArray<TRow>;
   readonly providerPools: Readonly<Record<ProviderPoolId, ProviderPoolConfig>> | undefined;
-  readonly serverProviders: ReadonlyArray<ServerProvider>;
+  readonly onEditPool: ((poolId: ProviderPoolId) => void) | undefined;
   readonly selectedInstanceId: ProviderInstanceId | null;
   readonly renderRow: (row: TRow) => ReactNode;
 }) {
   const gt = useGT();
-  const [closedGroups, setClosedGroups] = useState<ReadonlySet<string>>(() => new Set());
-
-  const poolEntries = Object.entries(providerPools ?? {}) as Array<
-    [ProviderPoolId, ProviderPoolConfig]
-  >;
-
-  if (poolEntries.length === 0) {
-    return <>{rows.map((row) => renderRow(row))}</>;
-  }
-
-  const rowById = new Map(rows.map((row) => [row.instanceId, row] as const));
-  const providerById = new Map(
-    serverProviders.map((provider) => [provider.instanceId, provider] as const),
+  const [closedGroups, setClosedGroups] = useLocalStorage(
+    `t3code:provider-pools:closed:${environmentId}`,
+    [],
+    ClosedGroups,
   );
-  const claimedIds = new Set<ProviderInstanceId>();
 
+  const rowById = new Map(rows.map((row) => [row.instanceId, row]));
   const groups: Array<{
-    readonly poolId: ProviderPoolId;
-    readonly pool: ProviderPoolConfig;
-    readonly memberRows: ReadonlyArray<TRow>;
-    readonly readyCount: number;
+    readonly key: string;
+    readonly members: ReadonlyArray<TRow>;
+    readonly pool?: ProviderPoolConfig;
+    readonly poolId?: ProviderPoolId;
   }> = [];
 
-  for (const [poolId, pool] of poolEntries) {
-    const memberRows: TRow[] = [];
+  // The router assigns overlapping members to the first enabled pool.
+  const pools = Object.entries(providerPools ?? {}) as Array<[ProviderPoolId, ProviderPoolConfig]>;
+  pools.sort(([, a], [, b]) => Number(b.enabled) - Number(a.enabled));
+  for (const [poolId, pool] of pools) {
+    const members: TRow[] = [];
     for (const memberId of pool.memberInstanceIds) {
-      if (claimedIds.has(memberId)) continue;
       const row = rowById.get(memberId);
       if (!row) continue;
-      claimedIds.add(memberId);
-      memberRows.push(row);
+      rowById.delete(memberId);
+      members.push(row);
     }
-    if (memberRows.length === 0) continue;
-
-    const readyCount = memberRows.filter((row) => {
-      const live = providerById.get(row.instanceId);
-      return (
-        live !== undefined &&
-        live.enabled &&
-        live.installed &&
-        live.auth.status !== "unauthenticated" &&
-        live.availability !== "unavailable"
-      );
-    }).length;
-
-    groups.push({ poolId, pool, memberRows, readyCount });
+    if (members.length > 0) groups.push({ key: `pool:${poolId}`, poolId, pool, members });
   }
 
-  if (groups.length === 0) {
-    return <>{rows.map((row) => renderRow(row))}</>;
-  }
-
-  const unpooledRows = rows.filter((row) => !claimedIds.has(row.instanceId));
+  if (groups.length === 0) return <>{rows.map(renderRow)}</>;
+  if (rowById.size > 0) groups.push({ key: "unpooled", members: [...rowById.values()] });
 
   const setGroupOpen = (key: string, open: boolean) => {
     setClosedGroups((previous) => {
       const next = new Set(previous);
-      if (open) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
+      if (open) next.delete(key);
+      else next.add(key);
+      return [...next];
     });
   };
 
   return (
     <>
-      {groups.map(({ poolId, pool, memberRows, readyCount }) => {
-        const key = `pool:${poolId}`;
-        const hasSelected =
-          selectedInstanceId !== null &&
-          memberRows.some((row) => row.instanceId === selectedInstanceId);
-        const open = !closedGroups.has(key);
-
+      {groups.map(({ key, poolId, pool, members }) => {
+        const selected = members.some((row) => row.instanceId === selectedInstanceId);
+        const open = !closedGroups.includes(key);
+        const name = pool?.displayName ?? gt`Unpooled`;
+        const editLabel = gt`Edit pool: ${{ name }}`;
         return (
-          <Collapsible
-            key={poolId}
-            open={open}
-            onOpenChange={(nextOpen) => setGroupOpen(key, nextOpen)}
-          >
-            <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-2 px-3 text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/25 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4">
-              <ChevronRightIcon
-                aria-hidden
-                className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
-              />
-              <ProviderInstanceIcon
-                driverKind={pool.driver}
-                displayName={pool.displayName}
-                size="compact"
-              />
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate",
-                  hasSelected || pool.enabled ? "text-foreground" : "text-muted-foreground",
-                )}
-              >
-                {pool.displayName}
-              </span>
-              <span className="shrink-0 tabular-nums text-muted-foreground">
-                {!pool.enabled ? `${gt`Off`} · ` : ""}
-                {readyCount}/{memberRows.length}
-              </span>
-            </CollapsibleTrigger>
+          <Collapsible key={key} open={open} onOpenChange={(next) => setGroupOpen(key, next)}>
+            <div
+              className={cn(
+                "flex min-w-0 items-center pe-2 hover:bg-muted/25 sm:pe-3",
+                selected && !open && "bg-muted/50",
+              )}
+            >
+              <CollapsibleTrigger className="group flex min-h-10 min-w-0 flex-1 items-center gap-2 ps-3 pe-2 text-start text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:ps-4">
+                <ChevronRightIcon
+                  aria-hidden
+                  className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+                />
+                {pool ? (
+                  <ProviderInstanceIcon
+                    driverKind={pool.driver}
+                    displayName={name}
+                    accentColor={pool.accentColor}
+                    size="compact"
+                  />
+                ) : null}
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    (selected || pool?.enabled) && "text-foreground",
+                  )}
+                >
+                  {name}
+                </span>
+                {pool && !pool.enabled ? <span>{gt`Off`}</span> : null}
+                <span className="shrink-0 tabular-nums">{members.length}</span>
+              </CollapsibleTrigger>
+              {poolId && onEditPool ? (
+                <SharedTooltipTrigger
+                  label={editLabel}
+                  render={
+                    <Button
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      aria-label={editLabel}
+                      onClick={() => onEditPool(poolId)}
+                    >
+                      <PencilIcon />
+                    </Button>
+                  }
+                />
+              ) : null}
+            </div>
             <CollapsiblePanel>
-              <div className="divide-y divide-border/50 border-t border-border/50 bg-background/35 ps-3">
-                {memberRows.map((row) => renderRow(row))}
+              <div className="divide-y divide-border/50 border-t border-border/50 ps-3">
+                {members.map(renderRow)}
               </div>
             </CollapsiblePanel>
           </Collapsible>
         );
       })}
-
-      {unpooledRows.length > 0 ? (
-        <Collapsible
-          open={!closedGroups.has("unpooled")}
-          onOpenChange={(nextOpen) => setGroupOpen("unpooled", nextOpen)}
-        >
-          <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-2 px-3 text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/25 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4">
-            <ChevronRightIcon
-              aria-hidden
-              className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
-            />
-            <span className="min-w-0 flex-1 truncate">{gt`Unpooled`}</span>
-            <span className="shrink-0 tabular-nums text-muted-foreground">
-              {unpooledRows.length}
-            </span>
-          </CollapsibleTrigger>
-          <CollapsiblePanel>
-            <div className="divide-y divide-border/50 border-t border-border/50">
-              {unpooledRows.map((row) => renderRow(row))}
-            </div>
-          </CollapsiblePanel>
-        </Collapsible>
-      ) : null}
     </>
   );
 }

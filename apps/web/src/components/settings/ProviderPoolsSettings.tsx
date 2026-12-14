@@ -1,32 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   AuthProvidersManageScope,
+  isProviderAvailable,
   type EnvironmentId,
-  PROVIDER_DISPLAY_NAMES,
-  ProviderDriverKind,
+  type ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ProviderPoolConfig,
-  ProviderPoolId,
-  type ProviderPoolStrategy,
+  type ProviderPoolId,
   type ProviderPoolSyncMode,
   type ServerProvider,
   type UnifiedSettings,
   isSecretReference,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
-  ChevronDownIcon,
   ChevronRightIcon,
-  ChevronUpIcon,
   CloudDownloadIcon,
   CloudUploadIcon,
   PlusIcon,
-  RefreshCwIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import {
@@ -37,13 +34,11 @@ import {
   subscribeDirectAutoSyncEnabled,
   syncProvidersBetweenEnvironments,
 } from "../../lib/poolConnectSync";
-import { cn } from "../../lib/utils";
 import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
 import { environmentServerConfigsAtom } from "../../state/server";
 import {
   readEnvironmentScope,
   readPreparedConnection,
-  useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -57,39 +52,20 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { CheckboxMark } from "../ui/checkbox";
+import { RefreshIcon } from "../ui/refresh-icon";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ProviderLastChecked } from "./ProviderLastChecked";
+import { ProviderPoolActivity, type PoolAccount, usePoolStatus } from "./ProviderPoolActivity";
+import { useSearchableSetting } from "./settingsSearch";
+import { PoolEditorDialog } from "./ProviderPoolEditor";
+import { POOL_STRATEGIES, driverLabel, makePoolId } from "./providerPoolSettings.logic";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
 import { DraftInput } from "../ui/draft-input";
-import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SecretInput } from "./SecretInput";
-import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-
-interface PoolStatusCooldown {
-  readonly instanceId: ProviderInstanceId;
-  readonly untilMs: number;
-  readonly reason: string;
-  readonly updatedAtMs: number;
-}
-
-interface PoolStatusPayload {
-  readonly updatedAtMs: number;
-  readonly cooldowns: ReadonlyArray<PoolStatusCooldown>;
-  readonly activeLeases: Readonly<Record<string, number>>;
-  readonly bundleUpdatedAtMs: number | null;
-}
 
 interface PoolSyncActionResponse {
   readonly ok: boolean;
@@ -97,82 +73,9 @@ interface PoolSyncActionResponse {
   readonly updatedAtMs?: number;
 }
 
-const POOL_STRATEGIES: ReadonlyArray<{
-  readonly value: ProviderPoolStrategy;
-  readonly label: string;
-  readonly description: string;
-}> = [
-  {
-    value: "least_used",
-    label: msg("Least used"),
-    description: msg("Picks the account with the most remaining quota."),
-  },
-  {
-    value: "earliest_reset",
-    label: msg("Soonest reset"),
-    description: msg("Uses the account whose quota window resets soonest."),
-  },
-  {
-    value: "round_robin",
-    label: msg("Round robin"),
-    description: msg("Rotates through selected accounts in the order below."),
-  },
-  {
-    value: "priority",
-    label: msg("Priority"),
-    description: msg("Uses accounts in the order below (#1 first) until one hits a limit."),
-  },
-];
-
-const ACCOUNT_STATUS_LABELS: Readonly<Record<string, string>> = {
-  ready: msg("Ready"),
-  disabled: msg("Disabled"),
-  warning: msg("Limited"),
-  error: msg("Unavailable"),
-  unknown: msg("Not checked"),
-};
-
 function isConfiguredSecret(value: unknown): boolean {
   if (isSecretReference(value)) return true;
   return typeof value === "string" && value.trim().length > 0;
-}
-
-function makePoolId(
-  displayName: string,
-  driver: ProviderDriverKind,
-  existing: Readonly<Record<string, ProviderPoolConfig>>,
-): ProviderPoolId {
-  const raw = displayName
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^[^a-z]+/, "")
-    .replace(/-+$/, "")
-    .slice(0, 48);
-  const base = raw || `${String(driver).replace(/[^a-zA-Z0-9_-]/g, "")}-pool`;
-  if (!Object.hasOwn(existing, base)) {
-    return ProviderPoolId.make(base);
-  }
-  for (let i = 2; i < 1000; i++) {
-    const candidate = `${base.slice(0, 56)}-${i}`;
-    if (!Object.hasOwn(existing, candidate)) {
-      return ProviderPoolId.make(candidate);
-    }
-  }
-  return ProviderPoolId.make(`pool-${Date.now()}`);
-}
-
-function driverLabel(driver: ProviderDriverKind): string {
-  return PROVIDER_DISPLAY_NAMES[driver as keyof typeof PROVIDER_DISPLAY_NAMES] ?? String(driver);
-}
-
-function formatCooldownRemaining(untilMs: number, nowMs: number): string {
-  const diffSec = Math.max(0, Math.round((untilMs - nowMs) / 1000));
-  if (diffSec < 60) return `${diffSec}s`;
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
 }
 
 export function ProviderPoolsSettings({
@@ -180,20 +83,24 @@ export function ProviderPoolsSettings({
   environmentLabel,
   settings,
   providers,
-  readOnly,
+  editable,
+  editingPool,
+  openPoolEditor,
+  closePoolEditor,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly settings: UnifiedSettings;
   readonly providers: ReadonlyArray<ServerProvider>;
-  readonly readOnly: boolean;
+  readonly editable: boolean;
+  readonly editingPool: { readonly poolId: ProviderPoolId | null } | null;
+  readonly openPoolEditor: (id: ProviderPoolId | null) => void;
+  readonly closePoolEditor: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
-  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
-  const editable = !readOnly && canManageProviders;
 
   const pools = settings.providerPools ?? {};
   const sync = settings.providerPoolSync;
@@ -202,9 +109,9 @@ export function ProviderPoolsSettings({
   const tokenConfigured = isConfiguredSecret(sync.syncToken);
   const passphraseConfigured = isConfiguredSecret(sync.syncPassphrase);
 
-  const [editingPool, setEditingPool] = useState<{ poolId: ProviderPoolId | null } | null>(null);
-  const [status, setStatus] = useState<PoolStatusPayload | null>(null);
-  const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
+  const searchableSetting = useSearchableSetting();
+  const showStatus = poolEntries.length > 0 || sync.enabled;
+  const { status, refreshing, failed, refresh } = usePoolStatus(showStatus ? prepared : null);
   const [busyAction, setBusyAction] = useState<"push" | "pull" | "sync" | null>(null);
   const [busyDirectPeerKey, setBusyDirectPeerKey] = useState<string | null>(null);
   const [syncAdvancedOpen, setSyncAdvancedOpen] = useState(
@@ -231,7 +138,7 @@ export function ProviderPoolsSettings({
     peerId: EnvironmentId,
     peerLabel: string,
   ) => {
-    if (!prepared || busyDirectPeerKey !== null) return;
+    if (!editable || !prepared || busyDirectPeerKey !== null) return;
     const peerPrepared = readPreparedConnection(peerId);
     if (!peerPrepared) {
       toastManager.add({
@@ -245,72 +152,42 @@ export function ProviderPoolsSettings({
     setBusyDirectPeerKey(key);
     const sourcePrepared = direction === "pull" ? peerPrepared : prepared;
     const targetPrepared = direction === "pull" ? prepared : peerPrepared;
-    const res = await syncProvidersBetweenEnvironments(sourcePrepared, targetPrepared);
+    const res = await syncProvidersBetweenEnvironments(sourcePrepared, targetPrepared).catch(
+      () => null,
+    );
     setBusyDirectPeerKey(null);
-    if (res.ok && res.fingerprint) {
+    if (res?.ok && res.fingerprint) {
       const srcId = direction === "pull" ? peerId : environmentId;
       const dstId = direction === "pull" ? environmentId : peerId;
       setLastSyncedFingerprint(srcId, dstId, res.fingerprint);
     }
     toastManager.add({
-      type: res.ok ? "success" : "error",
-      title:
-        direction === "pull"
+      type: res?.ok ? "success" : "error",
+      title: !res?.ok
+        ? gt`Direct sync`
+        : direction === "pull"
           ? gt`Pulled from ${{ peer: peerLabel }}`
           : gt`Pushed to ${{ peer: peerLabel }}`,
-      description: res.detail,
+      description: res?.detail ?? gt`Request failed.`,
     });
-    if (res.ok) {
-      void refreshStatus();
+    if (res?.ok) {
+      refresh();
     }
   };
 
-  const refreshStatus = async () => {
-    if (!prepared) return;
-    setIsRefreshingStatus(true);
-    const res = await fetchEnvironmentPoolEndpoint<PoolStatusPayload>(
-      prepared,
-      "/api/pool-hub/status",
-    );
-    setIsRefreshingStatus(false);
-    if (res.ok && res.data) {
-      setStatus(res.data);
-    }
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads live pool status from the connected server HTTP endpoint
-  useEffect(() => {
-    let cancelled = false;
-    if (!prepared) return;
-    void fetchEnvironmentPoolEndpoint<PoolStatusPayload>(prepared, "/api/pool-hub/status").then(
-      (res) => {
-        if (!cancelled && res.ok && res.data) {
-          setStatus(res.data);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [prepared]);
-
-  const allAccounts = (() => {
-    const map = new Map<
-      ProviderInstanceId,
-      {
-        readonly instanceId: ProviderInstanceId;
-        readonly driver: ProviderDriverKind;
-        readonly label: string;
-        readonly status: string;
-        readonly enabled: boolean;
-      }
-    >();
+  const accounts = (() => {
+    const map = new Map<ProviderInstanceId, PoolAccount>();
     for (const provider of providers) {
       map.set(provider.instanceId, {
         instanceId: provider.instanceId,
         driver: provider.driver,
-        label: provider.displayName?.trim() || provider.auth.email?.trim() || provider.instanceId,
-        status: provider.status,
+        label: resolveProviderInstanceDisplayName(provider),
+        status:
+          provider.installed &&
+          isProviderAvailable(provider) &&
+          provider.auth.status !== "unauthenticated"
+            ? provider.status
+            : "error",
         enabled: provider.enabled,
       });
     }
@@ -327,8 +204,9 @@ export function ProviderPoolsSettings({
         });
       }
     }
-    return [...map.values()];
+    return map;
   })();
+  const allAccounts = [...accounts.values()];
 
   const pooledMemberSet = new Set<ProviderInstanceId>();
   for (const [, pool] of poolEntries) {
@@ -349,7 +227,7 @@ export function ProviderPoolsSettings({
   })();
 
   const runSyncAction = async (action: "push" | "pull" | "sync") => {
-    if (!prepared || busyAction !== null) return;
+    if (!editable || !prepared || busyAction !== null) return;
     setBusyAction(action);
     const res = await fetchEnvironmentPoolEndpoint<PoolSyncActionResponse>(
       prepared,
@@ -358,58 +236,142 @@ export function ProviderPoolsSettings({
         method: "POST",
         body: JSON.stringify({ action }),
       },
-    );
+    ).catch(() => null);
     setBusyAction(null);
-    const detail = res.ok ? (res.data?.detail ?? gt`Done.`) : (res.error ?? gt`Request failed.`);
+    const succeeded = res?.ok && res.data?.ok === true;
+    const detail = res?.data?.detail ?? (succeeded ? gt`Done.` : gt`Request failed.`);
     toastManager.add({
-      type: res.ok && res.data?.ok !== false ? "success" : "error",
+      type: succeeded ? "success" : "error",
       title:
         action === "push" ? gt`Push vault` : action === "pull" ? gt`Pull vault` : gt`Pool sync`,
       description: detail,
     });
-    if (res.ok) {
-      void refreshStatus();
+    if (succeeded) {
+      refresh();
     }
   };
-
-  const statusNowMs = status?.updatedAtMs ?? 0;
-  const activeCooldownByInstance = new Map<ProviderInstanceId, PoolStatusCooldown>();
-  for (const record of status?.cooldowns ?? []) {
-    if (record.untilMs > statusNowMs) {
-      activeCooldownByInstance.set(record.instanceId, record);
-    }
-  }
-
-  const activeLeases = status?.activeLeases ?? {};
 
   return (
     <>
       <SettingsSection
-        title={gt`Account pools`}
+        {...searchableSetting("account-pools")}
+        titleAction={
+          editable && allAccounts.length > 0 ? (
+            <SharedTooltipTrigger
+              label={gt`Add pool`}
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`Add pool`}
+                  onClick={() => openPoolEditor(null)}
+                >
+                  <PlusIcon />
+                </Button>
+              }
+            />
+          ) : null
+        }
         headerAction={
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={isRefreshingStatus || !prepared}
-              onClick={() => void refreshStatus()}
-              aria-label={gt`Refresh pool status`}
-            >
-              <RefreshCwIcon
-                className={isRefreshingStatus ? "size-3 animate-spin" : "size-3"}
-                aria-hidden
-              />
-              {gt`Status`}
-            </Button>
-            {editable ? (
-              <Button size="xs" variant="outline" onClick={() => setEditingPool({ poolId: null })}>
-                <PlusIcon className="size-3" aria-hidden />
-                {gt`Add pool`}
-              </Button>
-            ) : null}
-          </div>
+          showStatus && prepared ? (
+            <SharedTooltipTrigger
+              label={gt`Refresh pool status`}
+              render={
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  disabled={refreshing}
+                  aria-busy={refreshing}
+                  onClick={refresh}
+                  aria-label={gt`Refresh pool status`}
+                >
+                  <RefreshIcon refreshing={refreshing} />
+                  <span className={failed ? undefined : "hidden sm:inline"}>
+                    {refreshing ? (
+                      gt`Refreshing…`
+                    ) : failed ? (
+                      gt`Retry`
+                    ) : status ? (
+                      <ProviderLastChecked
+                        lastCheckedAt={new Date(status.receivedAtMs).toISOString()}
+                      />
+                    ) : null}
+                  </span>
+                </Button>
+              }
+            />
+          ) : null
         }
       >
+        {failed ? (
+          <div role="status" className="px-3 py-2.5 text-xs text-warning-foreground sm:px-4">
+            {gt`Couldn't refresh pool status.`}
+          </div>
+        ) : null}
+        {poolEntries.length === 0 && (!editable || quickPoolSuggestions.length === 0) ? (
+          <SettingsRow
+            title={gt`No pools yet.`}
+            description={
+              editable
+                ? gt`Add two or more accounts above, then group them into a pool.`
+                : undefined
+            }
+          />
+        ) : null}
+        {poolEntries.map(([poolId, pool]) => {
+          const strategyEntry = POOL_STRATEGIES.find((item) => item.value === pool.strategy);
+          const strategyLabel = strategyEntry ? m(strategyEntry.label) : pool.strategy;
+
+          return (
+            <SettingsRow
+              key={poolId}
+              title={
+                <span className="inline-flex min-w-0 max-w-full items-center gap-2">
+                  <ProviderInstanceIcon
+                    driverKind={pool.driver}
+                    displayName={pool.displayName}
+                    size="compact"
+                  />
+                  <span className="wrap-anywhere">{pool.displayName}</span>
+                </span>
+              }
+              description={`${driverLabel(pool.driver)} · ${strategyLabel}`}
+              status={
+                !pool.enabled ? (
+                  gt`Off`
+                ) : status ? (
+                  <ProviderPoolActivity pool={pool} accounts={accounts} status={status} />
+                ) : !prepared ? (
+                  gt`Not checked`
+                ) : null
+              }
+              control={
+                editable ? (
+                  <div className="flex items-center gap-1.5">
+                    <Switch
+                      checked={pool.enabled}
+                      aria-label={gt`Enable ${{ name: pool.displayName }}`}
+                      onCheckedChange={(checked) =>
+                        updateSettings({
+                          providerPools: {
+                            [poolId]: { ...pool, enabled: checked },
+                          },
+                        })
+                      }
+                    />
+                    <Button size="xs" variant="ghost" onClick={() => openPoolEditor(poolId)}>
+                      {gt`Edit`}
+                    </Button>
+                    <RemovePoolButton
+                      label={pool.displayName}
+                      onConfirm={() => updateSettings({ providerPools: { [poolId]: null } })}
+                    />
+                  </div>
+                ) : null
+              }
+            />
+          );
+        })}
         {editable && quickPoolSuggestions.length > 0
           ? quickPoolSuggestions.map(([driver, ids]) => (
               <SettingsRow
@@ -436,11 +398,6 @@ export function ProviderPoolsSettings({
                           },
                         },
                       });
-                      toastManager.add({
-                        type: "success",
-                        title: gt`Pool created`,
-                        description: gt`${{ name: displayName }}: ${{ count: ids.length }} accounts.`,
-                      });
                     }}
                   >
                     {gt`Create pool`}
@@ -449,113 +406,16 @@ export function ProviderPoolsSettings({
               />
             ))
           : null}
-
-        {poolEntries.length === 0 ? (
-          <SettingsRow
-            title={gt`No pools yet.`}
-            description={gt`Add two or more accounts above, then group them into a pool.`}
-          />
-        ) : (
-          poolEntries.map(([poolId, pool]) => {
-            const members = pool.memberInstanceIds.map((id) =>
-              allAccounts.find((account) => account.instanceId === id),
-            );
-            const readyCount = members.filter(
-              (member) =>
-                member !== undefined &&
-                member.enabled &&
-                member.status === "ready" &&
-                !activeCooldownByInstance.has(member.instanceId),
-            ).length;
-            const cooldownMembers = pool.memberInstanceIds
-              .map((id) => activeCooldownByInstance.get(id))
-              .filter((c): c is PoolStatusCooldown => c !== undefined);
-            const poolActiveLeases = pool.memberInstanceIds.reduce(
-              (sum, id) => sum + (activeLeases[id] ?? 0),
-              0,
-            );
-            const strategyEntry = POOL_STRATEGIES.find((item) => item.value === pool.strategy);
-            const strategyLabel = strategyEntry ? m(strategyEntry.label) : pool.strategy;
-
-            const summaryParts = [
-              driverLabel(pool.driver),
-              !pool.enabled
-                ? gt`Off`
-                : gt`${{ ready: readyCount }}/${{ total: pool.memberInstanceIds.length }} ready`,
-              ...(poolActiveLeases > 0 ? [gt`${{ count: poolActiveLeases }} active`] : []),
-              strategyLabel,
-              ...(pool.autoFailover ? [gt`Failover`] : []),
-              ...(pool.stickyThread ? [gt`Sticky threads`] : []),
-            ];
-
-            return (
-              <SettingsRow
-                key={poolId}
-                title={
-                  <span className="inline-flex items-center gap-2">
-                    <ProviderInstanceIcon
-                      driverKind={pool.driver}
-                      displayName={pool.displayName}
-                      size="compact"
-                    />
-                    <span>{pool.displayName}</span>
-                  </span>
-                }
-                description={
-                  cooldownMembers.length > 0 ? (
-                    <span className="flex flex-col gap-0.5">
-                      <span>{summaryParts.join(" · ")}</span>
-                      <span className="text-warning-foreground">
-                        {gt`Cooldown: ${{
-                          details: cooldownMembers
-                            .map(
-                              (c) =>
-                                `${c.instanceId} (${formatCooldownRemaining(c.untilMs, statusNowMs)})`,
-                            )
-                            .join(", "),
-                        }}`}
-                      </span>
-                    </span>
-                  ) : (
-                    summaryParts.join(" · ")
-                  )
-                }
-                control={
-                  editable ? (
-                    <div className="flex items-center gap-1.5">
-                      <Switch
-                        checked={pool.enabled}
-                        aria-label={gt`Enable ${{ name: pool.displayName }}`}
-                        onCheckedChange={(checked) =>
-                          updateSettings({
-                            providerPools: {
-                              [poolId]: { ...pool, enabled: checked },
-                            },
-                          })
-                        }
-                      />
-                      <Button size="xs" variant="ghost" onClick={() => setEditingPool({ poolId })}>
-                        {gt`Edit`}
-                      </Button>
-                      <RemovePoolButton
-                        label={pool.displayName}
-                        onConfirm={() => updateSettings({ providerPools: { [poolId]: null } })}
-                      />
-                    </div>
-                  ) : null
-                }
-              />
-            );
-          })
-        )}
       </SettingsSection>
 
-      <SettingsSection title={gt`Pool sync`}>
+      <SettingsSection {...searchableSetting("pool-sync")}>
         <SettingsRow
           title={gt`Auto-sync via T3 Connect`}
-          description={gt`Automatically copy providers, pools, and account logins from your connected Hub onto this machine (no VPN or Tailscale needed).`}
+          description={gt`Copy providers, pools and sign-ins from your connected Hub to this device.`}
           control={
             <Switch
+              disabled={!editable}
+              aria-label={gt`Auto-sync via T3 Connect`}
               checked={directAutoSyncEnabled}
               onCheckedChange={(checked) => setDirectAutoSyncEnabled(checked)}
             />
@@ -577,7 +437,7 @@ export function ProviderPoolsSettings({
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={!editable || busyDirectPeerKey !== null}
+                    disabled={!editable || !prepared || busyDirectPeerKey !== null}
                     onClick={() => void runDirectPeerSync("pull", peer.environmentId, peer.label)}
                   >
                     <CloudDownloadIcon className="size-3" aria-hidden />
@@ -588,7 +448,7 @@ export function ProviderPoolsSettings({
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={!editable || busyDirectPeerKey !== null}
+                    disabled={!editable || !prepared || busyDirectPeerKey !== null}
                     onClick={() => void runDirectPeerSync("push", peer.environmentId, peer.label)}
                   >
                     <CloudUploadIcon className="size-3" aria-hidden />
@@ -607,6 +467,7 @@ export function ProviderPoolsSettings({
           description={gt`Share cooldowns and encrypted account bundles between ${{ environment: environmentLabel }} and your other devices.`}
           control={
             <Switch
+              aria-label={gt`Sync across devices`}
               checked={sync.enabled}
               disabled={!editable}
               onCheckedChange={(checked) => {
@@ -658,7 +519,8 @@ export function ProviderPoolsSettings({
                 control={
                   <DraftInput
                     size="sm"
-                    className="w-60 sm:w-64"
+                    aria-label={gt`Hub URL`}
+                    className="w-full @min-[32rem]/settings-row:w-64"
                     disabled={!editable}
                     placeholder="https://my-server.ts.net:3773"
                     value={sync.hubUrl}
@@ -674,7 +536,7 @@ export function ProviderPoolsSettings({
               title={gt`Vault actions`}
               description={
                 status?.bundleUpdatedAtMs
-                  ? gt`Vault updated ${{ time: new Date(status.bundleUpdatedAtMs).toLocaleString() }} · ${{ cooldowns: activeCooldownByInstance.size }} on cooldown.`
+                  ? gt`Vault updated ${{ time: new Date(status.bundleUpdatedAtMs).toLocaleString() }} · ${{ cooldowns: status.cooldowns.length }} on cooldown.`
                   : sync.mode === "hub"
                     ? gt`Save this Hub's pools and accounts to the encrypted vault.`
                     : gt`Push from your main device, then pull on another.`
@@ -685,20 +547,17 @@ export function ProviderPoolsSettings({
                     <Button
                       size="xs"
                       variant="outline"
-                      disabled={!editable || busyAction !== null}
+                      disabled={!editable || !prepared || busyAction !== null}
                       onClick={() => void runSyncAction("sync")}
                     >
-                      <RefreshCwIcon
-                        className={busyAction === "sync" ? "size-3 animate-spin" : "size-3"}
-                        aria-hidden
-                      />
+                      <RefreshIcon refreshing={busyAction === "sync"} />
                       {gt`Sync`}
                     </Button>
                   ) : null}
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={!editable || busyAction !== null}
+                    disabled={!editable || !prepared || busyAction !== null}
                     onClick={() => void runSyncAction("push")}
                   >
                     <CloudUploadIcon className="size-3" aria-hidden />
@@ -707,7 +566,7 @@ export function ProviderPoolsSettings({
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={!editable || busyAction !== null}
+                    disabled={!editable || !prepared || busyAction !== null}
                     onClick={() => void runSyncAction("pull")}
                   >
                     <CloudDownloadIcon className="size-3" aria-hidden />
@@ -734,8 +593,9 @@ export function ProviderPoolsSettings({
                       <div className="flex items-center gap-1.5">
                         <SecretInput
                           size="sm"
-                          className="w-52 sm:w-56"
+                          className="w-full @min-[32rem]/settings-row:w-56"
                           disabled={!editable}
+                          aria-label={gt`Sync token`}
                           configured={tokenConfigured}
                           value=""
                           onCommit={(next) =>
@@ -763,8 +623,9 @@ export function ProviderPoolsSettings({
                       <div className="flex items-center gap-1.5">
                         <SecretInput
                           size="sm"
-                          className="w-52 sm:w-56"
+                          className="w-full @min-[32rem]/settings-row:w-56"
                           disabled={!editable}
+                          aria-label={gt`Vault passphrase`}
                           configured={passphraseConfigured}
                           value=""
                           onCommit={(next) =>
@@ -792,6 +653,7 @@ export function ProviderPoolsSettings({
                     description={gt`Sync saved provider tokens along with pool settings.`}
                     control={
                       <Switch
+                        aria-label={gt`Include account tokens`}
                         checked={sync.syncCredentials}
                         disabled={!editable}
                         onCheckedChange={(checked) =>
@@ -811,15 +673,18 @@ export function ProviderPoolsSettings({
         <PoolEditorDialog
           open
           onOpenChange={(open) => {
-            if (!open) setEditingPool(null);
+            if (!open) closePoolEditor();
           }}
           poolId={editingPool.poolId}
           existingPool={editingPool.poolId ? pools[editingPool.poolId] : undefined}
           existingPools={pools}
           allAccounts={allAccounts}
-          onSave={(poolId, config) => {
-            updateSettings({ providerPools: { [poolId]: config } });
-            setEditingPool(null);
+          cooldowns={status?.cooldowns ?? []}
+          onSave={(poolId, config, onFailed) => {
+            updateSettings(
+              { providerPools: { [poolId]: config } },
+              { onSaved: closePoolEditor, onFailed },
+            );
           }}
         />
       ) : null}
@@ -864,361 +729,5 @@ function RemovePoolButton({
         </AlertDialogPopup>
       </AlertDialog>
     </>
-  );
-}
-
-function PoolEditorDialog({
-  open,
-  onOpenChange,
-  poolId,
-  existingPool,
-  existingPools,
-  allAccounts,
-  onSave,
-}: {
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
-  readonly poolId: ProviderPoolId | null;
-  readonly existingPool: ProviderPoolConfig | undefined;
-  readonly existingPools: Readonly<Record<string, ProviderPoolConfig>>;
-  readonly allAccounts: ReadonlyArray<{
-    readonly instanceId: ProviderInstanceId;
-    readonly driver: ProviderDriverKind;
-    readonly label: string;
-    readonly status: string;
-    readonly enabled: boolean;
-  }>;
-  readonly onSave: (poolId: ProviderPoolId, config: ProviderPoolConfig) => void;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const formId = useId();
-  const accountCountByDriver = new Map<ProviderDriverKind, number>();
-  for (const acc of allAccounts) {
-    accountCountByDriver.set(acc.driver, (accountCountByDriver.get(acc.driver) ?? 0) + 1);
-  }
-  const availableDrivers = (() => {
-    const set = new Set<ProviderDriverKind>();
-    for (const acc of allAccounts) set.add(acc.driver);
-    if (existingPool) set.add(existingPool.driver);
-    return [...set].sort((a, b) => {
-      const countDiff = (accountCountByDriver.get(b) ?? 0) - (accountCountByDriver.get(a) ?? 0);
-      if (countDiff !== 0) return countDiff;
-      return driverLabel(a).localeCompare(driverLabel(b));
-    });
-  })();
-
-  const otherPoolByMember = new Map<ProviderInstanceId, string>();
-  for (const [id, pool] of Object.entries(existingPools) as Array<
-    [ProviderPoolId, ProviderPoolConfig]
-  >) {
-    if (id === poolId) continue;
-    for (const memberId of pool.memberInstanceIds) {
-      if (!otherPoolByMember.has(memberId)) {
-        otherPoolByMember.set(memberId, pool.displayName);
-      }
-    }
-  }
-
-  const [driver, setDriver] = useState<ProviderDriverKind>(
-    existingPool?.driver ?? availableDrivers[0] ?? ProviderDriverKind.make("codex"),
-  );
-  const [displayName, setDisplayName] = useState(
-    existingPool?.displayName ?? `${driverLabel(driver)} Pool`,
-  );
-  const [selectedMembers, setSelectedMembers] = useState<Array<ProviderInstanceId>>(() =>
-    existingPool
-      ? [...existingPool.memberInstanceIds]
-      : allAccounts.filter((a) => a.driver === driver && a.enabled).map((a) => a.instanceId),
-  );
-  const [strategy, setStrategy] = useState<ProviderPoolStrategy>(
-    existingPool?.strategy ?? "least_used",
-  );
-  const [autoFailover, setAutoFailover] = useState(existingPool?.autoFailover ?? true);
-  const [stickyThread, setStickyThread] = useState(existingPool?.stickyThread ?? true);
-
-  const driverAccounts = allAccounts.filter((account) => account.driver === driver);
-  const driverAccountById = new Map(
-    driverAccounts.map((account) => [account.instanceId, account] as const),
-  );
-  const orderedDriverAccounts = [
-    ...selectedMembers
-      .map((id) => driverAccountById.get(id))
-      .filter((account): account is (typeof driverAccounts)[number] => account !== undefined),
-    ...driverAccounts.filter((account) => !selectedMembers.includes(account.instanceId)),
-  ];
-  const selectedStrategyEntry = POOL_STRATEGIES.find((item) => item.value === strategy);
-  const selectedStrategyLabel = selectedStrategyEntry ? m(selectedStrategyEntry.label) : strategy;
-  const selectedStrategyDescription = selectedStrategyEntry
-    ? m(selectedStrategyEntry.description)
-    : undefined;
-
-  const toggleMember = (instanceId: ProviderInstanceId) => {
-    setSelectedMembers((current) =>
-      current.includes(instanceId)
-        ? current.filter((id) => id !== instanceId)
-        : [...current, instanceId],
-    );
-  };
-
-  const moveMember = (instanceId: ProviderInstanceId, delta: -1 | 1) => {
-    setSelectedMembers((current) => {
-      const index = current.indexOf(instanceId);
-      if (index === -1) return current;
-      const targetIndex = index + delta;
-      if (targetIndex < 0 || targetIndex >= current.length) return current;
-      const next = [...current];
-      const [moved] = next.splice(index, 1);
-      if (moved === undefined) return current;
-      next.splice(targetIndex, 0, moved);
-      return next;
-    });
-  };
-
-  const canSave = displayName.trim().length > 0 && selectedMembers.length > 0;
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{existingPool ? gt`Edit pool` : gt`New pool`}</DialogTitle>
-          <DialogDescription>
-            {gt`Selected accounts appear as one entry in the model picker.`}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel>
-          <form
-            id={formId}
-            className="space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!canSave) return;
-              const resolvedId = poolId ?? makePoolId(displayName.trim(), driver, existingPools);
-              onSave(resolvedId, {
-                driver,
-                displayName: displayName.trim(),
-                ...(existingPool?.accentColor ? { accentColor: existingPool.accentColor } : {}),
-                memberInstanceIds: selectedMembers,
-                strategy,
-                autoFailover,
-                stickyThread,
-                enabled: existingPool?.enabled ?? true,
-              });
-            }}
-          >
-            <SettingsGroup>
-              <SettingsRow
-                title={gt`Pool name`}
-                control={
-                  <Input
-                    value={displayName}
-                    onChange={(event) => setDisplayName(event.target.value)}
-                    placeholder={gt`e.g. Antigravity Pool`}
-                    className="w-52 sm:w-60"
-                    autoFocus
-                  />
-                }
-              />
-
-              <SettingsRow
-                title={gt`Provider`}
-                description={gt`Same provider only. Different providers use different models.`}
-                control={
-                  <Select
-                    value={driver}
-                    onValueChange={(next) => {
-                      if (!next) return;
-                      const nextDriver = next as ProviderDriverKind;
-                      const prevDefaultName = `${driverLabel(driver)} Pool`;
-                      setDriver(nextDriver);
-                      if (!displayName.trim() || displayName.trim() === prevDefaultName) {
-                        setDisplayName(`${driverLabel(nextDriver)} Pool`);
-                      }
-                      const nextAccounts = allAccounts.filter((a) => a.driver === nextDriver);
-                      const enabledIds = nextAccounts
-                        .filter((a) => a.enabled)
-                        .map((a) => a.instanceId);
-                      setSelectedMembers(
-                        enabledIds.length > 0 ? enabledIds : nextAccounts.map((a) => a.instanceId),
-                      );
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label={gt`Provider`}>
-                      <SelectValue>{driverLabel(driver)}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end" alignItemWithTrigger={false}>
-                      {availableDrivers.map((item) => {
-                        const count = accountCountByDriver.get(item) ?? 0;
-                        return (
-                          <SelectItem key={item} value={item}>
-                            {count > 0 ? `${driverLabel(item)} (${count})` : driverLabel(item)}
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectPopup>
-                  </Select>
-                }
-              />
-
-              <SettingsRow
-                title={gt`Routing`}
-                description={selectedStrategyDescription}
-                control={
-                  <Select
-                    value={strategy}
-                    onValueChange={(next) => {
-                      if (next) setStrategy(next as ProviderPoolStrategy);
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label={gt`Routing`}>
-                      <SelectValue>{selectedStrategyLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end" alignItemWithTrigger={false}>
-                      {POOL_STRATEGIES.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {m(item.label)}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                }
-              />
-
-              <SettingsRow
-                title={gt`Auto-failover`}
-                description={gt`Try the next account automatically when one hits a rate limit.`}
-                control={<Switch checked={autoFailover} onCheckedChange={setAutoFailover} />}
-              />
-
-              <SettingsRow
-                title={gt`Keep thread on same account`}
-                description={gt`Reuse the same account inside a thread unless it hits a limit or fails.`}
-                control={<Switch checked={stickyThread} onCheckedChange={setStickyThread} />}
-              />
-            </SettingsGroup>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {gt`Accounts (${{ count: selectedMembers.length }})`}
-                </span>
-                {driverAccounts.length > 0 ? (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() =>
-                      setSelectedMembers(
-                        selectedMembers.length === driverAccounts.length
-                          ? []
-                          : driverAccounts.map((a) => a.instanceId),
-                      )
-                    }
-                  >
-                    {selectedMembers.length === driverAccounts.length
-                      ? gt`Clear all`
-                      : gt`Select all`}
-                  </Button>
-                ) : null}
-              </div>
-
-              {driverAccounts.length === 0 ? (
-                <SettingsGroup>
-                  <SettingsRow title={gt`No accounts for this provider yet.`} />
-                </SettingsGroup>
-              ) : (
-                <SettingsGroup className="max-h-56 overflow-y-auto">
-                  {orderedDriverAccounts.map((account) => {
-                    const selectedIndex = selectedMembers.indexOf(account.instanceId);
-                    const checked = selectedIndex !== -1;
-                    const otherPoolName = otherPoolByMember.get(account.instanceId);
-                    const statusKey = !account.enabled ? "disabled" : account.status;
-                    const statusMsg = ACCOUNT_STATUS_LABELS[statusKey];
-                    const statusText = statusMsg ? m(statusMsg) : statusKey;
-                    const showSubId =
-                      account.label.trim().toLowerCase() !==
-                      String(account.instanceId).trim().toLowerCase();
-                    const meta = otherPoolName
-                      ? `${statusText} · ${gt`In ${{ pool: otherPoolName }}`}`
-                      : statusText;
-                    const showReorder = checked && selectedMembers.length > 1;
-
-                    return (
-                      <div
-                        key={account.instanceId}
-                        className={cn(
-                          "flex w-full items-center justify-between gap-2 px-3 py-2.5 text-sm transition-colors hover:bg-muted/25 sm:px-4",
-                          !account.enabled && "opacity-65",
-                        )}
-                      >
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={checked}
-                          onClick={() => toggleMember(account.instanceId)}
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left outline-none focus-visible:underline"
-                        >
-                          <CheckboxMark checked={checked} />
-                          {checked ? (
-                            <span className="w-5 shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-                              #{selectedIndex + 1}
-                            </span>
-                          ) : null}
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate font-medium text-foreground">
-                              {account.label}
-                            </span>
-                            {showSubId ? (
-                              <span className="block truncate font-mono text-2xs text-muted-foreground">
-                                {account.instanceId}
-                              </span>
-                            ) : null}
-                          </span>
-                        </button>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="text-xs text-muted-foreground">{meta}</span>
-                          {showReorder ? (
-                            <div className="flex items-center">
-                              <Button
-                                type="button"
-                                size="icon-xs"
-                                variant="ghost"
-                                disabled={selectedIndex === 0}
-                                aria-label={gt`Move ${{ account: account.label }} up`}
-                                onClick={() => moveMember(account.instanceId, -1)}
-                              >
-                                <ChevronUpIcon className="size-3.5" />
-                              </Button>
-                              <Button
-                                type="button"
-                                size="icon-xs"
-                                variant="ghost"
-                                disabled={selectedIndex === selectedMembers.length - 1}
-                                aria-label={gt`Move ${{ account: account.label }} down`}
-                                onClick={() => moveMember(account.instanceId, 1)}
-                              >
-                                <ChevronDownIcon className="size-3.5" />
-                              </Button>
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </SettingsGroup>
-              )}
-            </div>
-          </form>
-        </DialogPanel>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {gt`Cancel`}
-          </Button>
-          <Button type="submit" form={formId} disabled={!canSave}>
-            {existingPool ? gt`Save changes` : gt`Create pool`}
-          </Button>
-        </DialogFooter>
-      </DialogPopup>
-    </Dialog>
   );
 }

@@ -32,6 +32,7 @@ import {
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Notification,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2TurnItemStatus,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type ProviderInstanceId,
@@ -113,7 +114,7 @@ export function V2LifecycleRow(props: {
       <EnvironmentHandoffRow
         environmentId={props.environmentId}
         endpoints={resolveHandoffEndpoints(item, props.runs)}
-        failed={item.status === "failed"}
+        status={item.status}
       />
     );
   }
@@ -649,7 +650,7 @@ function EnvironmentHandoffRow({
 }: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
-  readonly failed: boolean;
+  readonly status: OrchestrationV2TurnItemStatus;
 }) {
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
@@ -691,19 +692,61 @@ export function HandoffRow(props: {
   readonly endpoints: HandoffEndpoints;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly pending?: boolean;
-  readonly failed?: boolean;
+  readonly status?: OrchestrationV2TurnItemStatus;
 }) {
   const gt = useGT();
   const { from: fromEndpoints, to } = props.endpoints;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const derived = deriveProviderInstanceEntries(props.providers);
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
+  const destination = entries.find((entry) => entry.instanceId === to.instanceId);
+  const sourceIds = new Set(fromEndpoints.map(({ instanceId }) => instanceId));
+  const source =
+    sourceIds.size === 1 ? entries.find((entry) => sourceIds.has(entry.instanceId)) : undefined;
+  if (
+    settings &&
+    destination?.poolId &&
+    source?.poolId === destination.poolId &&
+    source.instanceId !== destination.instanceId &&
+    source.driverKind === destination.driverKind
+  ) {
+    // The composer selects a pool representative, not the next account. Only a
+    // committed lifecycle item identifies an actual attempt to switch accounts.
+    if (props.pending) return null;
+    const fromName =
+      derived.find((entry) => entry.instanceId === source.instanceId)?.displayName ??
+      source.instanceId;
+    const toName =
+      derived.find((entry) => entry.instanceId === destination.instanceId)?.displayName ??
+      destination.instanceId;
+    const failed = props.status === "failed";
+    const interrupted = props.status === "cancelled" || props.status === "interrupted";
+    return (
+      <TimelineSystemDivider
+        label={
+          failed
+            ? gt`Account switch failed`
+            : interrupted
+              ? gt`Account switch interrupted`
+              : gt`Account switch`
+        }
+        icon={ArrowRightLeftIcon}
+        tone={failed ? "danger" : "neutral"}
+        wrapDetail
+        detail={
+          fromName === toName
+            ? `${source.instanceId} → ${destination.instanceId}`
+            : `${fromName} → ${toName}`
+        }
+      />
+    );
+  }
   return (
     <TimelineSystemDivider
       label={props.pending ? gt`Context handoff pending` : gt`Context handoff`}
       icon={ArrowRightLeftIcon}
       showDetailSeparator={false}
-      tone={props.failed ? "danger" : "neutral"}
+      tone={props.status === "failed" ? "danger" : "neutral"}
       detail={
         <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
           {fromEndpoints.map((endpoint, index) => (

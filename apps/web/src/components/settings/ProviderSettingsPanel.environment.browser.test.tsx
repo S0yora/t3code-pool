@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   type ProviderAuthState,
   type ServerProvider,
   type UnifiedSettings,
@@ -205,6 +206,7 @@ const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
   act(async () => appAtomRegistry.set(state.providers, providers));
 
 function panel(options?: {
+  readonly environmentId?: EnvironmentId;
   readonly readOnly?: boolean;
   readonly targetInstanceId?: ProviderInstanceId;
 }) {
@@ -212,7 +214,7 @@ function panel(options?: {
     <RegistryContext.Provider value={appAtomRegistry}>
       <div className="@container/providers">
         <EnvironmentProviderSettings
-          environmentId={environmentId}
+          environmentId={options?.environmentId ?? environmentId}
           environmentLabel="Remote device"
           {...(options?.readOnly === undefined ? {} : { readOnly: options.readOnly })}
           {...(options?.targetInstanceId === undefined
@@ -249,6 +251,63 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it("remembers each pool on its own device and opens the editor without expanding the group", async () => {
+    await setup();
+    const driver = ProviderDriverKind.make("codex");
+    const defaults = {
+      driver,
+      strategy: "priority",
+      autoFailover: true,
+      stickyThread: true,
+      enabled: true,
+    } as const;
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [customId]: { driver, enabled: true, displayName: "Work" } },
+      providerPools: {
+        [ProviderPoolId.make("a")]: {
+          ...defaults,
+          displayName: "Primary accounts",
+          memberInstanceIds: [codexId],
+        },
+        [ProviderPoolId.make("b")]: {
+          ...defaults,
+          displayName: "Backup accounts",
+          memberInstanceIds: [customId],
+        },
+      },
+    };
+    state.canWriteSettings = false; // pools need providers:manage, not unrelated settings:write
+    await setProviders([provider(), { ...provider(), instanceId: customId, displayName: "Work" }]);
+    const primary = page.getByRole("button", { name: /^Primary accounts/ });
+    const backup = page.getByRole("button", { name: /^Backup accounts/ });
+    {
+      await using _screen = await render(panel());
+      await userEvent.click(primary);
+      await expect.element(primary).toHaveAttribute("aria-expanded", "false");
+      await expect.element(backup).toHaveAttribute("aria-expanded", "true");
+    }
+    await using screen = await render(panel());
+    await expect.element(primary).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(page.getByRole("button", { name: "Edit pool: Primary accounts" }));
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(primary).toHaveAttribute("aria-expanded", "false");
+    await screen.rerender(
+      panel({ environmentId: EnvironmentId.make("other-device"), readOnly: true }),
+    );
+    await expect.element(primary).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Edit pool: Primary accounts" }))
+      .not.toBeInTheDocument();
+    await screen.rerender(panel());
+    await expect.element(primary).toHaveAttribute("aria-expanded", "false");
+    (primary.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(primary).toHaveAttribute("aria-expanded", "true");
+    expect(state.updateSettings).not.toHaveBeenCalled();
+  });
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);
