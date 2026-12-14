@@ -59,7 +59,7 @@ it("ranks only active quotas for the selected Antigravity model, including its d
   const gemini = { ...window, id: "gemini-5h", usedPercent: 20 };
   const thirdParty = { ...window, id: "3p-5h", usedPercent: 95 };
   const shared = { ...window, id: "shared", usedPercent: 10 };
-  const expired = { ...window, id: "gemini-weekly", resetsAt: new Date(now).toISOString() };
+  const expired = { ...window, id: "gemini-weekly", resetsAt: "2026-09-03T12:00:00.000Z" };
   const agy = provider({
     driver: ProviderDriverKind.make("antigravity"),
     models: [
