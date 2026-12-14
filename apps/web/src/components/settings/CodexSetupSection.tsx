@@ -840,7 +840,7 @@ export function CodexManagedRuntimeFields({
       />
       <SettingsRow
         title={gt`CODEX_HOME path`}
-        description={gt`Shared Codex config, sessions, and state.`}
+        description={gt`Codex settings and sessions for this profile.`}
         control={
           <div className="w-full sm:w-80">
             <Input

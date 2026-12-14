@@ -62,7 +62,11 @@ import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthentication
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { CodexSetupModeRow, type CodexSetupMode } from "./CodexSetupModeRow";
-import { providerAccountProfile } from "./providerAccountProfile";
+import {
+  profilePaths,
+  providerAccountProfile,
+  type ProviderProfileMode,
+} from "./providerAccountProfile";
 import { ProviderAccountProfileRow } from "./ProviderAccountProfileRow";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
@@ -99,11 +103,13 @@ function ProviderOptionGrid({
   value,
   disabled,
   onValueChange,
+  compact = false,
   ...labelProps
 }: {
   readonly options: ReadonlyArray<ProviderClientDefinition>;
   readonly value: ProviderDriverKind;
   readonly disabled: boolean;
+  readonly compact?: boolean;
   readonly onValueChange: (value: string) => void;
   readonly "aria-label"?: string;
   readonly "aria-labelledby"?: string;
@@ -114,20 +120,28 @@ function ProviderOptionGrid({
       disabled={disabled}
       value={value}
       onValueChange={onValueChange}
-      className="grid grid-cols-1 sm:grid-cols-2"
+      className={cn("grid", compact ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-2")}
     >
       {options.map((option) => (
         <RadioPrimitive.Root
           key={option.driverKind}
           value={option.driverKind}
-          className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
+          className={cn(
+            "relative flex min-w-0 cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15",
+            compact && "max-sm:min-h-11 max-sm:gap-1.5 max-sm:px-2",
+          )}
         >
           <ProviderInstanceIcon
             driverKind={option.driverKind}
             displayName={option.label}
             iconClassName="size-4"
           />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-sm font-medium text-foreground",
+              compact && "max-sm:text-xs",
+            )}
+          >
             {option.label}
           </span>
           <RadioPrimitive.Indicator
@@ -178,7 +192,7 @@ export function AddProviderInstanceDialog({
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   const [codexMode, setCodexMode] = useState<CodexSetupMode>("managed");
-  const [separateByDriver, setSeparateByDriver] = useState<Record<string, boolean>>({});
+  const [profileModes, setProfileModes] = useState<Record<string, ProviderProfileMode>>({});
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
   const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter((option) =>
@@ -390,27 +404,28 @@ export function AddProviderInstanceDialog({
   const canChooseCodexMode =
     driver === "codex" && offerChatGptAccount && !driverLocks?.configKeys.has("setupMode");
   const managedCodex = canChooseCodexMode && codexMode === "managed";
-  const profile = managedCodex
-    ? undefined
-    : providerAccountProfile(driver, instanceId, configDraft, driverLocks?.configKeys);
-  const separate = separateByDriver[driver] ?? true;
-  const setSeparate = (checked: boolean) => {
-    setSeparateByDriver((previous) => ({ ...previous, [driver]: checked }));
+  const profile = providerAccountProfile(
+    driver,
+    instanceId,
+    managedCodex ? undefined : configDraft,
+    driverLocks?.configKeys,
+  );
+  const profileKey = managedCodex ? "codex:managed" : driver;
+  const profileMode = profileModes[profileKey] ?? (driver === "codex" ? "shared" : "private");
+  const setProfileMode = (mode: ProviderProfileMode) => {
+    setProfileModes((previous) => ({ ...previous, [profileKey]: mode }));
   };
   // Derive the suggestion from the current identity: going back to rename an
   // account should not keep the previous id's profile. Never rewrite a custom path.
-  const runtimeDraft =
-    profile && separate ? { ...configDraft, [profile.key]: profile.path } : configDraft;
+  const suggested = profilePaths(profile, profileMode, managedCodex);
+  const runtimeDraft = { ...configDraft, ...suggested };
   const setRuntimeDraft = (next: Record<string, unknown> | undefined) => {
-    if (profile && separate) {
-      if (next?.[profile.key] === profile.path) {
-        const { [profile.key]: _suggestion, ...fields } = next;
-        setConfigDraft(fields);
-        return;
-      }
-      if (!next?.[profile.key]) setSeparate(false);
+    const fields = { ...next };
+    for (const [key, path] of Object.entries(suggested)) {
+      if (fields[key] === path) delete fields[key];
+      else if (!fields[key]) setProfileMode("default");
     }
-    setConfigDraft(next);
+    setConfigDraft(fields);
   };
 
   // `signIn` moves on to the new instance's sign-in instead of closing, as Sign in to Codex does.
@@ -425,7 +440,7 @@ export function AddProviderInstanceDialog({
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
     const config = managedCodex
-      ? { setupMode: "managed" }
+      ? { setupMode: "managed", ...suggested }
       : driver === "codex" && !driverLocks?.configKeys.has("setupMode")
         ? { ...runtimeDraft, setupMode: "existing" }
         : runtimeDraft;
@@ -540,6 +555,7 @@ export function AddProviderInstanceDialog({
                   {gt({ context: "wizard step" })`Provider`}
                 </div>
                 <ProviderOptionGrid
+                  compact
                   options={featuredDriverOptions}
                   value={driver}
                   disabled={isPreparingRegistryAgent}
@@ -548,6 +564,7 @@ export function AddProviderInstanceDialog({
                 />
                 {canChooseCodexMode && wizardStep === 0 ? (
                   <CodexSetupModeRow
+                    compact
                     mode={codexMode}
                     disabled={isSaving || !canManageProviders}
                     onChange={setCodexMode}
@@ -785,9 +802,10 @@ export function AddProviderInstanceDialog({
                   {profile ? (
                     <ProviderAccountProfileRow
                       profile={profile}
-                      enabled={separate}
+                      mode={profileMode}
+                      managed={managedCodex}
                       disabled={isSaving || !canManageProviders}
-                      onChange={setSeparate}
+                      onChange={setProfileMode}
                     />
                   ) : null}
                   {managedCodex ? null : (

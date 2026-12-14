@@ -1,39 +1,62 @@
 import { useGT } from "gt-react";
 
-import { Switch } from "../ui/switch";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
-import type { ProviderAccountProfile } from "./providerAccountProfile";
+import type { ProviderAccountProfile, ProviderProfileMode } from "./providerAccountProfile";
 
 export function ProviderAccountProfileRow({
   profile,
-  enabled,
+  mode,
+  managed,
   disabled,
   onChange,
 }: {
   readonly profile: ProviderAccountProfile;
-  readonly enabled: boolean;
+  readonly mode: ProviderProfileMode;
+  readonly managed: boolean;
   readonly disabled: boolean;
-  readonly onChange: (enabled: boolean) => void;
+  readonly onChange: (mode: ProviderProfileMode) => void;
 }) {
   const gt = useGT();
-  const title = gt`Separate sign-in`;
+  const title = gt`Account profile`;
+  const labels = {
+    default: gt`CLI default`,
+    shared: gt`Shared sessions`,
+    private: gt`Private profile`,
+  };
   return (
     <SettingsRow
       title={title}
       description={
-        enabled
-          ? profile.key === "shadowHomePath"
-            ? gt`Shares Codex sessions, not the CLI sign-in.`
-            : gt`Uses a separate Claude profile and sessions.`
-          : gt`Uses the default CLI profile on this environment.`
+        mode === "private"
+          ? gt`Separate settings and sessions. You may need to sign in again.`
+          : mode === "shared"
+            ? gt`Shared settings and sessions, separate sign-ins.`
+            : gt`Uses the default CLI profile on this environment.`
       }
       control={
-        <Switch
-          aria-label={title}
-          checked={enabled}
+        <Select
+          value={mode}
           disabled={disabled}
-          onCheckedChange={onChange}
-        />
+          onValueChange={(next) => {
+            if (next === "private" || next === "shared" || next === "default") onChange(next);
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            aria-label={title}
+            className="w-full @min-[32rem]/settings-row:w-56"
+          >
+            <SelectValue>{labels[mode]}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="start" alignItemWithTrigger={false}>
+            {managed ? null : <SelectItem value="default">{labels.default}</SelectItem>}
+            {profile.driver === "codex" ? (
+              <SelectItem value="shared">{labels.shared}</SelectItem>
+            ) : null}
+            <SelectItem value="private">{labels.private}</SelectItem>
+          </SelectPopup>
+        </Select>
       }
     />
   );

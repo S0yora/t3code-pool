@@ -15,7 +15,11 @@ If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_
 
 ## Use multiple accounts
 
-Additional CLI instances start with **Separate sign-in** on. T3 Code suggests a private **Shadow home path** under `~/.codex-t3/` on the selected environment. Sessions and configuration stay shared, but each account signs in separately. Turn it off to reuse the default CLI profile. Existing instances keep their paths.
+Choose an **Account profile** for each additional account. Existing instances keep their paths.
+
+- **Shared sessions** (default for new accounts): each account signs in separately but shares settings and sessions. For the CLI, T3 Code suggests a shadow home under `~/.codex-t3/`.
+- **Private profile**: separate settings, login and sessions. You may need to sign in again. This profile cannot resume another profile's native Codex session.
+- **CLI default** (Existing CLI only): use the environment's default CLI sign-in and settings.
 
 To use an account you already signed into elsewhere, choose **Configure manually** and enter its shadow home. For example:
 
@@ -31,7 +35,7 @@ CODEX_HOME=~/.codex_personal codex login
 
 ![Settings → Providers with a Codex instance selected; its CODEX_HOME path and Shadow home path fields are highlighted](./images/provider-instance-card.webp)
 
-- Both instances must share the same **CODEX_HOME path**. Keep the shadow directory fresh—don't copy your full Codex home into it.
+- To share sessions, use the same **CODEX_HOME path**. Keep the shadow directory fresh—don't copy your full Codex home into it.
 - The shadow account needs file-based credential storage (`auth.json`); see [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
 - Use a separate **CODEX_HOME path** (no shadow home) if you want completely isolated sessions.
 

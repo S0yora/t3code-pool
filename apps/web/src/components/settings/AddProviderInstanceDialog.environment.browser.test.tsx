@@ -1,5 +1,5 @@
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -201,6 +201,8 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await click("Existing CLI");
     expect(input("#add-provider-codex-homePath").value).toBe("~/my-codex");
     await click("Managed");
+    await page.getByRole("combobox", { name: "Account profile" }).click();
+    await page.getByRole("option", { name: "Private profile" }).click();
     await click("Add instance");
     expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith({
       operation: "create",
@@ -209,7 +211,42 @@ describe("AddProviderInstanceDialog environment routing", () => {
         driver: "codex",
         displayName: "Lab",
         enabled: true,
-        config: { setupMode: "managed" },
+        config: {
+          setupMode: "managed",
+          homePath: "~/.codex-t3-private/codex_lab/home",
+          shadowHomePath: "~/.codex-t3-private/codex_lab/login",
+        },
+      },
+    });
+  });
+
+  it("does not copy Codex paths or profile choices to a new Claude account", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Existing CLI");
+    await click("Configure manually");
+    await click("Next");
+    await page.getByRole("combobox", { name: "Account profile" }).click();
+    await page.getByRole("option", { name: "CLI default" }).click();
+    expect(input("#add-provider-codex-shadowHomePath").value).toBe("");
+    await type("#add-provider-codex-binaryPath", "/opt/homebrew/bin/codex");
+    await click("Back");
+    await click("Back");
+    await page.getByRole("radio", { name: "Claude" }).click();
+    await click("Next");
+    await type("#add-provider-instance-id", "office");
+    await click("Next");
+    expect(input("#add-provider-claudeAgent-binaryPath").value).toBe("");
+    expect(input("#add-provider-claudeAgent-homePath").value).toBe("~/.claude-t3/office");
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith({
+      operation: "create",
+      instanceId: "office",
+      instance: {
+        driver: "claudeAgent",
+        displayName: "Claude",
+        enabled: true,
+        config: { homePath: "~/.claude-t3/office" },
       },
     });
   });

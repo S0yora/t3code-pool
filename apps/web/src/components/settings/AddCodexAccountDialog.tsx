@@ -3,10 +3,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthProvidersManageScope, isManagedDriverAllowed } from "@t3tools/contracts";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  AuthProvidersManageScope,
+  isManagedDriverAllowed,
   ProviderDriverKind,
   ProviderInstanceId,
   type EnvironmentId,
@@ -18,6 +18,7 @@ import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { randomUUID } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
@@ -26,6 +27,12 @@ import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
+import { ProviderAccountProfileRow } from "./ProviderAccountProfileRow";
+import {
+  profilePaths,
+  providerAccountProfile,
+  type ProviderProfileMode,
+} from "./providerAccountProfile";
 import { SettingsRow } from "./settingsLayout";
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -48,15 +55,18 @@ export function AddCodexAccountDialog({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const m = useMessages();
   const policy = useManagedPolicy(environmentId);
+  const locks = managedInstanceLocks(policy, CODEX_DRIVER_KIND, m);
   const allowed =
-    isManagedDriverAllowed(policy, CODEX_DRIVER_KIND) &&
-    !managedInstanceLocks(policy, CODEX_DRIVER_KIND, m)?.configKeys.has("setupMode");
+    isManagedDriverAllowed(policy, CODEX_DRIVER_KIND) && !locks?.configKeys.has("setupMode");
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const [name, setName] = useState(
     () => gt({ context: "default name for a ChatGPT account" })`Personal`,
   );
   const displayName = `ChatGPT - ${name.trim()}`;
+  const [id] = useState(() => ProviderInstanceId.make(`codex_${randomUUID()}`));
+  const [profileMode, setProfileMode] = useState<ProviderProfileMode>("shared");
+  const profile = providerAccountProfile("codex", id, undefined, locks?.configKeys);
   const [instanceId, setInstanceId] = useState<ProviderInstanceId | null>(null);
   const [pending, setPending] = useState(false);
   const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
@@ -73,7 +83,6 @@ export function AddCodexAccountDialog({
     )
       return;
     setPending(true);
-    const id = ProviderInstanceId.make(`codex_${randomUUID()}`);
     const result = await persistProviderInstance({
       operation: "create",
       instanceId: id,
@@ -81,7 +90,11 @@ export function AddCodexAccountDialog({
         driver: CODEX_DRIVER_KIND,
         displayName,
         enabled: true,
-        config: { enabled: true, setupMode: "managed" },
+        config: {
+          enabled: true,
+          setupMode: "managed",
+          ...profilePaths(profile, profileMode, true),
+        },
       },
     });
     if (result._tag === "Success") {
@@ -145,6 +158,15 @@ export function AddCodexAccountDialog({
                   />
                 }
               />
+              {profile ? (
+                <ProviderAccountProfileRow
+                  profile={profile}
+                  mode={profileMode}
+                  managed
+                  disabled={pending || !canManageProviders || !allowed}
+                  onChange={setProfileMode}
+                />
+              ) : null}
               <MultipleAccountsNote environmentId={environmentId} driver={CODEX_DRIVER_KIND} />
             </form>
           )}

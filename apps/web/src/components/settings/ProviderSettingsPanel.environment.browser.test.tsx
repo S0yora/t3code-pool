@@ -427,6 +427,37 @@ describe("EnvironmentProviderSettings routing", () => {
     );
   });
 
+  it("leaves a legacy CLI on its current home until the user chooses a private profile", async () => {
+    await setup();
+    const driver = ProviderDriverKind.make("codex");
+    const config = { setupMode: "existing", launchArgs: "--quiet" };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [customId]: { driver, config } },
+    };
+    await using _screen = await render(panel({ targetInstanceId: customId }));
+    const profile = page.getByRole("combobox", { name: "Account profile" });
+    await expect.element(profile).toHaveTextContent("CLI default");
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    await profile.click();
+    await page.getByRole("option", { name: "Private profile" }).click();
+    expect(state.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith(
+      {
+        operation: "upsert",
+        instanceId: customId,
+        instance: {
+          driver,
+          config: {
+            ...config,
+            homePath: "~/.codex-t3-private/codex_work/home",
+            shadowHomePath: "~/.codex-t3-private/codex_work/login",
+          },
+        },
+      },
+      {},
+    );
+  });
+
   it("switches only the selected account to Managed without enabling it or losing CLI settings", async () => {
     await setup();
     const codex = ProviderDriverKind.make("codex");

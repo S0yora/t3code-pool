@@ -20,7 +20,7 @@ mkdir -p ~/.claude_personal
 CLAUDE_CONFIG_DIR=~/.claude_personal claude auth login
 ```
 
-On desktop and web, **Settings → Providers → Add provider** suggests a separate profile under `~/.claude-t3/` for each additional Claude instance. Switch off **Separate sign-in** to reuse the default CLI profile. Existing profiles are unchanged.
+On desktop and web, **Settings → Providers → Add provider** suggests a private profile under `~/.claude-t3/` for each additional Claude instance. Choose **CLI default** under **Account profile** to reuse the environment's CLI profile. Existing profiles are unchanged.
 
 For an existing login, enter its **CLAUDE_CONFIG_DIR path** (for example `~/.claude_personal`) or use **Add Claude account** on mobile. Use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
 

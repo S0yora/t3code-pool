@@ -73,7 +73,7 @@ import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { CodexSetupModeRow } from "./CodexSetupModeRow";
-import { providerAccountProfile } from "./providerAccountProfile";
+import { profilePaths, providerAccountProfile } from "./providerAccountProfile";
 import { ProviderAccountProfileRow } from "./ProviderAccountProfileRow";
 import {
   type CustomModelSave,
@@ -1389,15 +1389,12 @@ export function ProviderInstanceCard({
   );
 
   const codexMode = instance.driver === "codex" ? readCodexSetupMode(instance.config) : null;
-  const profile =
-    codexMode === "managed"
-      ? undefined
-      : providerAccountProfile(
-          instance.driver,
-          instanceId,
-          instance.config,
-          instanceLocks?.configKeys,
-        );
+  const profile = providerAccountProfile(
+    instance.driver,
+    instanceId,
+    instance.config,
+    instanceLocks?.configKeys,
+  );
   const runtimeFields = driverOption ? (
     <ProviderSettingsForm
       definition={driverOption}
@@ -1476,7 +1473,7 @@ export function ProviderInstanceCard({
         ) : null}
       </SettingsSection>
 
-      {setup || codexMode || environmentFields.length > 0 ? (
+      {setup || codexMode || profile || environmentFields.length > 0 ? (
         <SettingsSection title={gt`Setup`}>
           {codexMode ? (
             <CodexSetupModeRow
@@ -1488,6 +1485,23 @@ export function ProviderInstanceCard({
               onChange={(mode) =>
                 updateConfig(nextConfigBlobWithValue(instance.config, "setupMode", mode))
               }
+            />
+          ) : null}
+          {profile ? (
+            <ProviderAccountProfileRow
+              profile={profile}
+              mode={codexMode === "managed" && profile.mode === "default" ? "shared" : profile.mode}
+              managed={codexMode === "managed"}
+              disabled={readOnly || managedDriverReason !== undefined}
+              onChange={(mode) => {
+                const config =
+                  instance.config !== null && typeof instance.config === "object"
+                    ? (instance.config as Record<string, unknown>)
+                    : {};
+                const { homePath: _home, shadowHomePath: _shadow, ...other } = config;
+                const next = { ...other, ...profilePaths(profile, mode, codexMode === "managed") };
+                updateConfig(Object.keys(next).length > 0 ? next : undefined);
+              }}
             />
           ) : null}
           {setup}
@@ -1543,18 +1557,6 @@ export function ProviderInstanceCard({
           aria-disabled={readOnly || undefined}
           className={readOnly ? "opacity-50 select-none" : undefined}
         >
-          {profile ? (
-            <ProviderAccountProfileRow
-              profile={profile}
-              enabled={readConfigString(instance.config, profile.key) === profile.path}
-              disabled={readOnly || managedDriverReason !== undefined}
-              onChange={(separate) => {
-                const next = nextConfigBlobWithValue(instance.config, profile.key, profile.path);
-                if (!separate) delete next[profile.key];
-                updateConfig(Object.keys(next).length > 0 ? next : undefined);
-              }}
-            />
-          ) : null}
           {runtimeFields}
         </SettingsSection>
       ) : null}
