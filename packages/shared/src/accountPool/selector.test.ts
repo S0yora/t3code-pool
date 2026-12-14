@@ -7,6 +7,8 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  countActiveLeases,
+  mergeRemoteHubState,
   EMPTY_POOL_COOLDOWN_STATE,
   recordMemberCooldown,
   recordPoolSelection,
@@ -89,6 +91,86 @@ function makePool(overrides: Partial<ProviderPoolConfig> = {}): ProviderPoolConf
 
 describe("selectPoolMember", () => {
   const nowMs = Date.parse("2026-11-23T12:00:00.000Z");
+
+  it("does not count the reporting device's own reservations twice", () => {
+    const id = ProviderInstanceId.make("codex_1");
+    const state = setThreadLease(EMPTY_POOL_COOLDOWN_STATE, "thread", id);
+    const synced = mergeRemoteHubState(state, [], { [id]: 3 }, nowMs, { [id]: 1 });
+    expect(countActiveLeases(synced).get(id)).toBe(3);
+    const changed = mergeRemoteHubState(synced, [], { [id]: 1 }, nowMs, { [id]: 1 });
+    expect(changed.remoteLeaseCounts.size).toBe(0);
+    expect(countActiveLeases(changed).get(id)).toBe(1);
+  });
+
+  it("ranks only current quota windows from the requested model family", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const profile = (id: string, gemini: number, thirdParty: number): ServerProvider => ({
+      ...makeProvider(id, { models: [{ slug: "gemini-4-neon" }] }),
+      driver,
+      usageLimits: {
+        checkedAt: "2026-11-23T12:00:00.000Z",
+        windows: [
+          { id: "gemini-session", kind: "session", label: "Gemini", usedPercent: gemini },
+          { id: "3p-session", kind: "session", label: "Other", usedPercent: thirdParty },
+          {
+            id: "gemini-old",
+            kind: "session",
+            label: "Past",
+            usedPercent: 99,
+            resetsAt: "2026-11-23T11:00:00.000Z",
+          },
+        ],
+      },
+    });
+    const first = profile("one", 10, 98);
+    const second = profile("two", 70, 5);
+    const picked = selectPoolMember({
+      poolId: POOL_ID,
+      pool: makePool({ driver, memberInstanceIds: [first.instanceId, second.instanceId] }),
+      providers: [first, second],
+      cooldownState: EMPTY_POOL_COOLDOWN_STATE,
+      model: "gemini-4-neon",
+      nowMs,
+    });
+    expect(picked?.instanceId).toBe(first.instanceId);
+    expect(picked?.assessment.effectiveRemainingPercent).toBe(90);
+  });
+
+  it("never routes to or hides a provider from another driver", () => {
+    const foreign = { ...makeProvider("codex_1"), driver: ProviderDriverKind.make("gemini") };
+    const ready = makeProvider("codex_2", { usedPercent: 70 });
+    const providers = [foreign, ready];
+    const pool = makePool({
+      memberInstanceIds: [foreign.instanceId, ready.instanceId, ready.instanceId],
+    });
+    const pick = selectPoolMember({
+      poolId: POOL_ID,
+      pool,
+      providers,
+      preferredInstanceId: foreign.instanceId,
+      cooldownState: EMPTY_POOL_COOLDOWN_STATE,
+      nowMs,
+    });
+    expect(pick?.instanceId).toBe(ready.instanceId);
+    const reps = buildPoolRepresentatives({
+      pools: { [POOL_ID]: pool },
+      providers,
+      activeInstanceId: foreign.instanceId,
+      nowMs,
+    });
+    expect(reps.byPoolId.get(POOL_ID)?.memberInstanceIds).toEqual([ready.instanceId]);
+    expect(reps.poolByMemberId.has(foreign.instanceId)).toBe(false);
+    expect(reps.hiddenMemberIds.has(foreign.instanceId)).toBe(false);
+  });
+
+  it("counts only usable accounts even when a signed-in account is exhausted", () => {
+    const reps = buildPoolRepresentatives({
+      pools: { [POOL_ID]: makePool() },
+      providers: [makeProvider("codex_1", { weeklyUsedPercent: 100 }), makeProvider("codex_2")],
+      nowMs,
+    });
+    expect(reps.byPoolId.get(POOL_ID)?.readyCount).toBe(1);
+  });
 
   it("picks least used member and skips weekly-exhausted accounts", () => {
     const providers = [

@@ -1,4 +1,6 @@
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProviderPoolService from "../provider/ProviderPoolService.ts";
+import * as ThreadLaunch from "./ThreadLaunchService.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -9,6 +11,10 @@ import {
   CommandId,
   GuestMessageId,
   MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderPoolId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -255,5 +261,202 @@ it.effect("a queued /logout edit without provider management must keep an attach
     ]);
     expect(captured[1]).not.toHaveProperty("attachments");
     expect(captured[2]).not.toHaveProperty("attachments");
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+const accountA = ProviderInstanceId.make("a");
+const accountB = ProviderInstanceId.make("b");
+const poolProject = ProjectId.make("test");
+const poolThread = ThreadId.make("pool-thread");
+const originalModel = { instanceId: accountA, model: "synthetic" };
+const mockPool = (
+  reservations: ProviderPoolService.ResolvePoolSelectionInput[],
+  releases: string[],
+) =>
+  Layer.mock(ProviderPoolService.ProviderPoolService)({
+    resolveModelSelection: (input) =>
+      Effect.sync(() => {
+        reservations.push(input);
+        return {
+          modelSelection: { ...input.modelSelection, instanceId: accountB },
+          poolId: ProviderPoolId.make("pool"),
+          switched: true,
+        };
+      }),
+    releaseThread: (_, lease) =>
+      Effect.sync(() => {
+        if (lease?.messageId) releases.push(lease.messageId);
+      }),
+  });
+
+it.effect(
+  "only reserves for a new idle message, not account commands, live steering or receipts",
+  () =>
+    Effect.gen(function* () {
+      const reservations: ProviderPoolService.ResolvePoolSelectionInput[] = [];
+      const releases: string[] = [];
+      const sent: OrchestrationV2ServerCommand[] = [];
+      let active = false;
+      const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: () =>
+          Effect.succeed({
+            id: poolThread,
+            projectId: poolProject,
+            latestRunId: RunId.make("latest"),
+            activeRunId: active ? RunId.make("latest") : null,
+            modelSelection: originalModel,
+          } as never),
+        hasReceipt: (commandId) => Effect.succeed(commandId === "replay"),
+        dispatch: (command) =>
+          Effect.gen(function* () {
+            sent.push(command);
+            return yield* new ThreadManagementService.ThreadManagementProviderInstanceDisabledError(
+              {
+                projectId: poolProject,
+                instanceId: accountB,
+              },
+            );
+          }),
+      });
+      const send = (id: string, text: string, steer = false) =>
+        dispatchCommand({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          messageId: MessageId.make(id),
+          threadId: poolThread,
+          modelSelection: originalModel,
+          text,
+          attachments: [],
+          dispatchMode: steer
+            ? { type: "steer_active", targetRunId: RunId.make("latest") }
+            : { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        }).pipe(Effect.result);
+      yield* Effect.gen(function* () {
+        yield* send("logout", " /LOGOUT ");
+        yield* send("compact", "/compact");
+        yield* send("steer", "go", true);
+        yield* send("replay", "go");
+        active = true;
+        yield* send("busy", "go");
+        active = false;
+        yield* send("new", "go");
+      }).pipe(Effect.provide(Layer.merge(threads, mockPool(reservations, releases))));
+      expect(
+        sent.map(
+          (command) => command.type === "message.dispatch" && command.modelSelection?.instanceId,
+        ),
+      ).toEqual([accountA, accountA, accountA, accountA, accountA, accountB]);
+      expect(reservations).toHaveLength(1);
+      expect(reservations[0]).toMatchObject({
+        threadId: poolThread,
+        projectId: poolProject,
+        messageId: "new",
+        preferredInstanceId: accountA,
+      });
+      expect(releases).toEqual(["new"]);
+    }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "never takes a lease for drafts, imports or maintenance; releases rejected launches",
+  () =>
+    Effect.gen(function* () {
+      const reservations: ProviderPoolService.ResolvePoolSelectionInput[] = [];
+      const releases: string[] = [];
+      const captured: ProviderInstanceId[] = [];
+      const launches = Layer.mock(ThreadLaunch.ThreadLaunchService)({
+        launch: (input) =>
+          Effect.gen(function* () {
+            captured.push(input.modelSelection.instanceId);
+            return yield* new ThreadManagementService.ThreadManagementProviderInstanceDisabledError(
+              {
+                projectId: poolProject,
+                instanceId: input.modelSelection.instanceId,
+              },
+            );
+          }),
+      });
+      const launch = (overrides: Partial<ThreadLaunch.ThreadLaunchInput>) =>
+        ThreadMessageIntake.launchThread({
+          title: "Test",
+          projectId: poolProject,
+          threadId: poolThread,
+          commandId: CommandId.make("launch"),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          createdBy: "user",
+          creationSource: "web",
+          modelSelection: originalModel,
+          ...overrides,
+        }).pipe(Effect.result);
+      const initialMessage = { messageId: MessageId.make("first"), text: "go", attachments: [] };
+      yield* Effect.gen(function* () {
+        yield* launch({});
+        yield* launch({ initialMessage: { ...initialMessage, text: "/logout" } });
+        yield* launch({ initialMessage, reuseExistingThread: true });
+        yield* launch({
+          initialMessage,
+          importedNativeThread: {
+            ref: {
+              driver: ProviderDriverKind.make("codex"),
+              nativeId: "local",
+              strength: "strong",
+            },
+          },
+        });
+        yield* launch({ initialMessage });
+      }).pipe(Effect.provide(Layer.merge(launches, mockPool(reservations, releases))));
+      expect(captured).toEqual([accountA, accountA, accountA, accountA, accountB]);
+      expect(reservations).toHaveLength(1);
+      expect(releases).toEqual(["first"]);
+    }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("uses the same pool on CLI sends while keeping steering on the active account", () =>
+  Effect.gen(function* () {
+    const reservations: ProviderPoolService.ResolvePoolSelectionInput[] = [];
+    const releases: string[] = [];
+    const selections: Array<ProviderInstanceId | undefined> = [];
+    const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadShell: () =>
+        Effect.succeed({
+          id: poolThread,
+          projectId: poolProject,
+          latestRunId: RunId.make("latest"),
+          activeRunId: null,
+          modelSelection: originalModel,
+        } as never),
+      hasReceipt: () => Effect.succeed(false),
+      sendToThread: (input) =>
+        Effect.gen(function* () {
+          selections.push(input.modelSelection?.instanceId);
+          return yield* new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
+            projectId: poolProject,
+            instanceId: accountB,
+          });
+        }),
+    });
+    yield* Effect.gen(function* () {
+      for (const mode of ["steer", "restart", "auto"] as const) {
+        yield* ThreadMessageIntake.sendToThread({
+          commandId: CommandId.make(mode),
+          messageId: MessageId.make(mode),
+          threadId: poolThread,
+          projectId: poolProject,
+          text: "go",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "server",
+          modelSelection: originalModel,
+          mode,
+        }).pipe(Effect.result);
+      }
+    }).pipe(Effect.provide(Layer.merge(threads, mockPool(reservations, releases))));
+    expect(selections).toEqual([accountA, accountA, accountB]);
+    expect(releases).toEqual(["auto"]);
+    expect(reservations).toHaveLength(1);
   }).pipe(Effect.provide(layerIntakeTest)),
 );

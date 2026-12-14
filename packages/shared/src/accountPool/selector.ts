@@ -5,7 +5,7 @@ import {
   type ProviderPoolId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { exhaustedUsageWindow } from "../usageLimits.ts";
+import { exhaustedUsageWindow, usageWindowsForModel } from "../usageLimits.ts";
 import { countActiveLeases, isMemberCoolingDown, type PoolCooldownState } from "./cooldownStore.ts";
 
 export interface ResolvedPoolEntry {
@@ -99,14 +99,7 @@ function computeMemberQuotaAssessment(input: {
   }
 
   const exhaustedWindow = exhaustedUsageWindow(provider, nowMs, model);
-  const windows = provider.usageLimits?.windows ?? [];
-  const relevantWindows = windows.filter(
-    (window) =>
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")),
-  );
+  const relevantWindows = usageWindowsForModel(provider, model, nowMs);
 
   // Weekly exhaustion blocks the account even if the shorter session window still reports 0% used.
   let effectiveRemainingPercent = 100;
@@ -176,7 +169,10 @@ export function selectPoolMember(input: SelectPoolMemberInput): SelectPoolMember
   const providerById = new Map(providers.map((provider) => [provider.instanceId, provider]));
   const leaseCounts = countActiveLeases(cooldownState);
 
-  const assessments = pool.memberInstanceIds.map((instanceId) =>
+  const members = [...new Set(pool.memberInstanceIds)].filter(
+    (id) => providerById.get(id)?.driver === pool.driver,
+  );
+  const assessments = members.map((instanceId) =>
     computeMemberQuotaAssessment({
       provider: providerById.get(instanceId),
       instanceId,
@@ -217,14 +213,11 @@ export function selectPoolMember(input: SelectPoolMemberInput): SelectPoolMember
       if (lastSelected === undefined) {
         chosen = healthy[0]!;
       } else {
-        const lastIndex = pool.memberInstanceIds.indexOf(lastSelected);
+        const lastIndex = members.indexOf(lastSelected);
         const ordered =
           lastIndex >= 0
-            ? [
-                ...pool.memberInstanceIds.slice(lastIndex + 1),
-                ...pool.memberInstanceIds.slice(0, lastIndex + 1),
-              ]
-            : pool.memberInstanceIds;
+            ? [...members.slice(lastIndex + 1), ...members.slice(0, lastIndex + 1)]
+            : members;
         const healthyById = new Map(healthy.map((item) => [item.instanceId, item]));
         chosen =
           ordered.map((id) => healthyById.get(id)).find((item) => item !== undefined) ??
@@ -296,7 +289,9 @@ export function buildPoolRepresentatives(input: {
     [ProviderPoolId, ProviderPoolConfig]
   >) {
     if (!pool.enabled) continue;
-    const presentMembers = pool.memberInstanceIds.filter((id) => providerById.has(id));
+    const presentMembers = [...new Set(pool.memberInstanceIds)].filter(
+      (id) => providerById.get(id)?.driver === pool.driver && !poolByMemberId.has(id),
+    );
     if (presentMembers.length === 0) continue;
 
     const readyMembers = presentMembers.filter((id) => {
@@ -306,7 +301,12 @@ export function buildPoolRepresentatives(input: {
         provider.enabled &&
         provider.installed &&
         provider.auth.status !== "unauthenticated" &&
-        isProviderAvailable(provider)
+        isProviderAvailable(provider) &&
+        (provider.models.length === 0
+          ? exhaustedUsageWindow(provider, input.nowMs) === undefined
+          : provider.models.some(
+              (model) => exhaustedUsageWindow(provider, input.nowMs, model.slug) === undefined,
+            ))
       );
     });
 

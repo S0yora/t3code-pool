@@ -1,8 +1,14 @@
-import type { ProviderInstanceId, ProviderPoolCooldownRecord } from "@t3tools/contracts";
+import type { MessageId, ProviderInstanceId, ProviderPoolCooldownRecord } from "@t3tools/contracts";
+
+/** In-memory only. A late terminal event must not release a newer turn on the same account. */
+export interface PoolThreadLease {
+  readonly instanceId: ProviderInstanceId;
+  readonly messageId?: MessageId | undefined;
+}
 
 export interface PoolCooldownState {
   readonly cooldowns: ReadonlyMap<ProviderInstanceId, ProviderPoolCooldownRecord>;
-  readonly threadLeases: ReadonlyMap<string, ProviderInstanceId>;
+  readonly threadLeases: ReadonlyMap<string, PoolThreadLease>;
   readonly remoteLeaseCounts: ReadonlyMap<ProviderInstanceId, number>;
   readonly lastSelectedByPool: ReadonlyMap<string, ProviderInstanceId>;
 }
@@ -60,15 +66,28 @@ export function setThreadLease(
   state: PoolCooldownState,
   threadId: string,
   instanceId: ProviderInstanceId,
+  messageId?: MessageId,
 ): PoolCooldownState {
-  if (state.threadLeases.get(threadId) === instanceId) return state;
+  const active = state.threadLeases.get(threadId);
+  if (active?.instanceId === instanceId && active.messageId === messageId) return state;
   const next = new Map(state.threadLeases);
-  next.set(threadId, instanceId);
+  next.set(threadId, { instanceId, messageId });
   return { ...state, threadLeases: next };
 }
 
-export function releaseThreadLease(state: PoolCooldownState, threadId: string): PoolCooldownState {
-  if (!state.threadLeases.has(threadId)) return state;
+export function releaseThreadLease(
+  state: PoolCooldownState,
+  threadId: string,
+  expected?: PoolThreadLease,
+): PoolCooldownState {
+  const active = state.threadLeases.get(threadId);
+  if (!active) return state;
+  if (
+    expected &&
+    (expected.instanceId !== active.instanceId ||
+      (active.messageId !== undefined && expected.messageId !== active.messageId))
+  )
+    return state;
   const next = new Map(state.threadLeases);
   next.delete(threadId);
   return { ...state, threadLeases: next };
@@ -92,7 +111,7 @@ export function countActiveLeases(
   for (const [id, count] of state.remoteLeaseCounts) {
     if (count > 0) counts.set(id, count);
   }
-  for (const instanceId of state.threadLeases.values()) {
+  for (const { instanceId } of state.threadLeases.values()) {
     counts.set(instanceId, (counts.get(instanceId) ?? 0) + 1);
   }
   return counts;
@@ -102,7 +121,7 @@ export function countLocalLeases(
   state: PoolCooldownState,
 ): Readonly<Record<ProviderInstanceId, number>> {
   const counts: Record<string, number> = {};
-  for (const instanceId of state.threadLeases.values()) {
+  for (const { instanceId } of state.threadLeases.values()) {
     counts[instanceId] = (counts[instanceId] ?? 0) + 1;
   }
   return counts as Readonly<Record<ProviderInstanceId, number>>;
@@ -113,6 +132,7 @@ export function mergeRemoteHubState(
   remoteCooldowns: ReadonlyArray<ProviderPoolCooldownRecord>,
   remoteLeases: Readonly<Record<string, number>>,
   nowMs: number,
+  reportedLocalLeases: Readonly<Record<string, number>> = {},
 ): PoolCooldownState {
   let next = clearExpiredCooldowns(state, nowMs);
   for (const record of remoteCooldowns) {
@@ -123,7 +143,9 @@ export function mergeRemoteHubState(
   const nextRemoteLeases = new Map<ProviderInstanceId, number>();
   for (const [key, count] of Object.entries(remoteLeases)) {
     if (typeof count === "number" && Number.isFinite(count) && count > 0) {
-      nextRemoteLeases.set(key as ProviderInstanceId, Math.floor(count));
+      // Hub totals include our report. The live local leases are counted separately.
+      const remote = Math.floor(count) - (reportedLocalLeases[key] ?? 0);
+      if (remote > 0) nextRemoteLeases.set(key as ProviderInstanceId, remote);
     }
   }
   return { ...next, remoteLeaseCounts: nextRemoteLeases };

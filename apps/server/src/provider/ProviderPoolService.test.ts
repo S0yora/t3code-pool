@@ -1,5 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  MessageId,
+  ProjectId,
   ProviderDriverKind,
   type ProviderInstanceId,
   ProviderPoolId,
@@ -100,6 +102,100 @@ function makeTestLayer(settings: ServerSettings, providers: ReadonlyArray<Server
 }
 
 describe("ProviderPoolService", () => {
+  it.effect(
+    "reserves each turn atomically, releases only the matching turn and respects pool edits",
+    () =>
+      Effect.gen(function* () {
+        const first = makeProvider("one", 0);
+        const second = makeProvider("two", 0);
+        const foreign = {
+          ...makeProvider("foreign", 0),
+          driver: ProviderDriverKind.make("gemini"),
+        };
+        const poolId = ProviderPoolId.make("codex");
+        const projectId = ProjectId.make("blocked");
+        const settings: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [first.instanceId]: { driver: first.driver, enabled: true },
+            [second.instanceId]: { driver: second.driver, enabled: true },
+          },
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [second.instanceId]: { enabled: false } } },
+          },
+          providerPools: {
+            [poolId]: {
+              driver: first.driver,
+              displayName: "Codex",
+              enabled: true,
+              memberInstanceIds: [first.instanceId, second.instanceId, foreign.instanceId],
+              strategy: "round_robin",
+              autoFailover: true,
+              stickyThread: false,
+            },
+          },
+        };
+        yield* Effect.gen(function* () {
+          const pool = yield* ProviderPoolService.ProviderPoolService;
+          const modelSelection = { instanceId: first.instanceId, model: "gpt-5.4" };
+          const old = MessageId.make("old");
+          const next = MessageId.make("next");
+          const ignored = yield* pool.resolveModelSelection({
+            modelSelection,
+            threadId: "other",
+            failoverPoolId: ProviderPoolId.make("stale"),
+          });
+          expect(ignored.switched).toBe(false);
+          const blocked = yield* pool.resolveModelSelection({
+            modelSelection,
+            threadId: "other",
+            projectId,
+            failoverPoolId: poolId,
+            excludeInstanceIds: new Set([first.instanceId]),
+          });
+          expect(blocked.switched).toBe(false);
+          const mismatched = yield* pool.resolveModelSelection({
+            modelSelection: { ...modelSelection, instanceId: foreign.instanceId },
+            threadId: "other",
+          });
+          expect(mismatched.modelSelection.instanceId).toBe(foreign.instanceId);
+          expect((yield* pool.getHubState).activeLeases).toEqual({});
+          const picks = yield* Effect.forEach(
+            Array.from({ length: 10 }, (_, i) => String(i)),
+            (threadId) => pool.resolveModelSelection({ modelSelection, threadId, messageId: old }),
+            { concurrency: "unbounded" },
+          );
+          expect(
+            picks.filter((pick) => pick.modelSelection.instanceId === first.instanceId),
+          ).toHaveLength(5);
+          expect((yield* pool.getHubState).activeLeases).toEqual({ one: 5, two: 5 });
+          const current = yield* pool.resolveModelSelection({
+            modelSelection,
+            threadId: "0",
+            messageId: next,
+          });
+          const duplicate = yield* pool.resolveModelSelection({
+            modelSelection,
+            threadId: "0",
+            messageId: next,
+          });
+          expect(duplicate.modelSelection).toEqual(current.modelSelection);
+          yield* pool.releaseThread("0", {
+            instanceId: current.modelSelection.instanceId,
+            messageId: old,
+          });
+          expect((yield* pool.getHubState).activeLeases[first.instanceId]).toBe(5);
+          yield* pool.releaseThread("0", { instanceId: second.instanceId, messageId: next });
+          expect((yield* pool.getHubState).activeLeases[first.instanceId]).toBe(5);
+          yield* pool.releaseThread("0", {
+            instanceId: current.modelSelection.instanceId,
+            messageId: next,
+          });
+          expect((yield* pool.getHubState).activeLeases[first.instanceId]).toBe(4);
+        }).pipe(Effect.provide(makeTestLayer(settings, [first, second, foreign])));
+      }),
+  );
+
   it.effect(
     "routes to least-used member, respects sticky thread, and fails over after cooldown",
     () =>

@@ -1,5 +1,7 @@
 import {
+  type MessageId,
   type ModelSelection,
+  type ProjectId,
   ProviderInstanceConfig,
   type ProviderInstanceId,
   ProviderPoolConfig,
@@ -7,6 +9,7 @@ import {
   ProviderPoolHubReportPayload,
   ProviderPoolHubStatePayload,
   type ProviderPoolId,
+  resolveProjectProviderInstanceEnabled,
   settingsSecretLiteral,
 } from "@t3tools/contracts";
 import {
@@ -18,6 +21,7 @@ import {
   findPoolForInstance,
   mergeRemoteHubState,
   type PoolCooldownState,
+  type PoolThreadLease,
   recordMemberCooldown,
   recordPoolSelection,
   releaseThreadLease,
@@ -25,6 +29,7 @@ import {
   setThreadLease,
 } from "@t3tools/shared/accountPool";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -209,6 +214,9 @@ const decodeVaultPayloadJson = Schema.decodeUnknownOption(
 export interface ResolvePoolSelectionInput {
   readonly modelSelection: ModelSelection;
   readonly threadId?: string | undefined;
+  readonly projectId?: ProjectId | undefined;
+  readonly messageId?: MessageId | undefined;
+  readonly failoverPoolId?: ProviderPoolId | undefined;
   readonly preferredInstanceId?: ProviderInstanceId | undefined;
   readonly excludeInstanceIds?: ReadonlySet<ProviderInstanceId> | undefined;
   readonly respectSticky?: boolean | undefined;
@@ -238,7 +246,7 @@ export class ProviderPoolService extends Context.Service<
       readonly resetAt?: string | null | undefined;
       readonly reason?: string | undefined;
     }) => Effect.Effect<void>;
-    readonly releaseThread: (threadId: string) => Effect.Effect<void>;
+    readonly releaseThread: (threadId: string, expected?: PoolThreadLease) => Effect.Effect<void>;
     readonly getHubState: Effect.Effect<ProviderPoolHubStatePayload>;
     readonly ingestHubReport: (
       report: ProviderPoolHubReportPayload,
@@ -419,6 +427,7 @@ const make = Effect.gen(function* () {
         responseResult.success.cooldowns,
         responseResult.success.activeLeases,
         nowMs,
+        report.activeLeases,
       ),
     );
     const remoteBundleAt = responseResult.success.bundleUpdatedAtMs;
@@ -986,65 +995,95 @@ const make = Effect.gen(function* () {
   ) {
     const settings = yield* settingsService.getSettings.pipe(Effect.orDie);
     const resolved = findPoolForInstance(settings.providerPools, input.modelSelection.instanceId);
-    if (!resolved || !resolved.pool.enabled || resolved.pool.memberInstanceIds.length === 0) {
-      return {
-        modelSelection: input.modelSelection,
-        poolId: null,
-        switched: false,
-      } satisfies ResolvePoolSelectionResult;
-    }
+    const unchanged: ResolvePoolSelectionResult = {
+      modelSelection: input.modelSelection,
+      poolId: null,
+      switched: false,
+    };
+    if (
+      !resolved ||
+      (input.failoverPoolId !== undefined &&
+        (resolved.poolId !== input.failoverPoolId || !resolved.pool.autoFailover))
+    )
+      return unchanged;
 
-    const providers = yield* providerRegistry.getProviders;
-    const nowMs = yield* Clock.currentTimeMillis;
-    const state = yield* Ref.updateAndGet(stateRef, (current) =>
-      clearExpiredCooldowns(current, nowMs),
+    const registry = yield* providerRegistry.getProviders;
+    const projectId = input.projectId;
+    const providers =
+      projectId === undefined
+        ? registry
+        : registry.filter((provider) =>
+            resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId),
+          );
+    // A settings import can leave stale member IDs. A pool is not permission to change drivers.
+    const source = providers.find(
+      (provider) => provider.instanceId === input.modelSelection.instanceId,
     );
+    if (
+      source?.driver !== resolved.pool.driver ||
+      (input.failoverPoolId !== undefined && usesChatGptSharing(source))
+    )
+      return unchanged;
 
-    const activeLeaseInstanceId = input.threadId
-      ? state.threadLeases.get(input.threadId)
-      : undefined;
-    const candidateStickyId = activeLeaseInstanceId ?? input.preferredInstanceId;
-    const stickyInstanceId =
-      candidateStickyId !== undefined && resolved.pool.memberInstanceIds.includes(candidateStickyId)
-        ? candidateStickyId
-        : undefined;
-    const decision = selectPoolMember({
-      poolId: resolved.poolId,
-      pool: resolved.pool,
-      preferredInstanceId: stickyInstanceId,
-      model: input.modelSelection.model,
-      providers,
-      cooldownState: state,
-      nowMs,
-      excludeInstanceIds: input.excludeInstanceIds,
-      respectSticky:
-        stickyInstanceId !== undefined && (input.respectSticky ?? resolved.pool.stickyThread),
-    });
+    const nowMs = yield* Clock.currentTimeMillis;
+    // Inspect and reserve the member in one step. Concurrent turns must not read the same cursor.
+    return yield* Ref.modify(
+      stateRef,
+      (current): [ResolvePoolSelectionResult, PoolCooldownState] => {
+        const state = clearExpiredCooldowns(current, nowMs);
+        const lease = input.threadId ? state.threadLeases.get(input.threadId) : undefined;
+        if (input.failoverPoolId !== undefined && lease) return [unchanged, state];
+        // A transport retry can arrive before the first receipt has committed.
+        if (
+          lease &&
+          input.messageId !== undefined &&
+          lease.messageId === input.messageId &&
+          resolved.pool.memberInstanceIds.includes(lease.instanceId) &&
+          providers.some(
+            (provider) =>
+              provider.instanceId === lease.instanceId && provider.driver === source.driver,
+          )
+        ) {
+          return [
+            {
+              modelSelection: { ...input.modelSelection, instanceId: lease.instanceId },
+              poolId: resolved.poolId,
+              switched: lease.instanceId !== input.modelSelection.instanceId,
+            },
+            state,
+          ];
+        }
+        const preferredInstanceId = lease?.instanceId ?? input.preferredInstanceId;
+        const decision = selectPoolMember({
+          poolId: resolved.poolId,
+          pool: resolved.pool,
+          preferredInstanceId,
+          model: input.modelSelection.model,
+          providers,
+          cooldownState: state,
+          nowMs,
+          excludeInstanceIds: input.excludeInstanceIds,
+          respectSticky: input.respectSticky ?? resolved.pool.stickyThread,
+        });
+        if (!decision) return [{ ...unchanged, poolId: resolved.poolId }, state];
 
-    if (!decision) {
-      return {
-        modelSelection: input.modelSelection,
-        poolId: resolved.poolId,
-        switched: false,
-      } satisfies ResolvePoolSelectionResult;
-    }
-
-    yield* Ref.update(stateRef, (current) => {
-      let next = recordPoolSelection(current, resolved.poolId, decision.instanceId);
-      if (input.threadId) {
-        next = setThreadLease(next, input.threadId, decision.instanceId);
-      }
-      return next;
-    });
-
-    const switched = decision.instanceId !== input.modelSelection.instanceId;
-    return {
-      modelSelection: switched
-        ? { ...input.modelSelection, instanceId: decision.instanceId }
-        : input.modelSelection,
-      poolId: resolved.poolId,
-      switched,
-    } satisfies ResolvePoolSelectionResult;
+        let next = recordPoolSelection(state, resolved.poolId, decision.instanceId);
+        if (input.threadId) {
+          next = setThreadLease(next, input.threadId, decision.instanceId, input.messageId);
+        }
+        const switched = decision.instanceId !== input.modelSelection.instanceId;
+        return [
+          {
+            modelSelection: switched
+              ? { ...input.modelSelection, instanceId: decision.instanceId }
+              : input.modelSelection,
+            poolId: resolved.poolId,
+            switched,
+          },
+          next,
+        ];
+      },
+    );
   });
 
   const recordUsageLimit = Effect.fn("ProviderPoolService.recordUsageLimit")(function* (input: {
@@ -1074,8 +1113,9 @@ const make = Effect.gen(function* () {
 
   const releaseThread = Effect.fn("ProviderPoolService.releaseThread")(function* (
     threadId: string,
+    expected?: PoolThreadLease,
   ) {
-    yield* Ref.update(stateRef, (current) => releaseThreadLease(current, threadId));
+    yield* Ref.update(stateRef, (current) => releaseThreadLease(current, threadId, expected));
   });
 
   const ingestHubReport = Effect.fn("ProviderPoolService.ingestHubReport")(function* (

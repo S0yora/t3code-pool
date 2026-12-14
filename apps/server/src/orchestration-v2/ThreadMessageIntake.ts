@@ -3,6 +3,7 @@ import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments
 import {
   AuthProvidersManageScope,
   type ChatAttachment,
+  type ModelSelection,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -16,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
-import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
+import { isNativeMaintenanceCommand, isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -125,6 +126,51 @@ export const withQueuedAttachmentsOnSignOutText = Effect.fn(
   return { ...command, attachments };
 });
 
+// A reservation belongs to one user message. A rejected send must not free a later turn.
+const reservePoolMember = Effect.fn("ThreadMessageIntake.reservePoolMember")(function* (
+  service: ProviderPoolService.ProviderPoolService["Service"],
+  input: ProviderPoolService.ResolvePoolSelectionInput,
+) {
+  const resolved = yield* service.resolveModelSelection(input);
+  const threadId = input.threadId;
+  return {
+    selection: resolved.switched ? { modelSelection: resolved.modelSelection } : {},
+    release:
+      !threadId || resolved.poolId === null
+        ? Effect.void
+        : Effect.suspend(() =>
+            service.releaseThread(threadId, {
+              instanceId: resolved.modelSelection.instanceId,
+              messageId: input.messageId,
+            }),
+          ),
+  };
+});
+
+const reserveForTurn = Effect.fn("ThreadMessageIntake.reserveForTurn")(function* (
+  message: Pick<
+    ThreadManagement.ThreadManagementSendInput,
+    "commandId" | "threadId" | "messageId" | "text" | "attachments"
+  > & { readonly modelSelection?: ModelSelection | undefined },
+) {
+  const pool = yield* Effect.serviceOption(ProviderPoolService.ProviderPoolService);
+  if (Option.isNone(pool) || isNativeMaintenanceCommand(message)) return;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  if (yield* threads.hasReceipt(message.commandId)) return;
+  const shell = yield* threads
+    .getThreadShell(message.threadId)
+    .pipe(Effect.orElseSucceed(() => null));
+  // A steer, a live queue or a native maintenance command belongs to its current session.
+  if (!shell || shell.activeRunId !== null) return;
+  return yield* reservePoolMember(pool.value, {
+    modelSelection: message.modelSelection ?? shell.modelSelection,
+    threadId: message.threadId,
+    projectId: shell.projectId,
+    messageId: message.messageId,
+    preferredInstanceId: shell.latestRunId === null ? undefined : shell.modelSelection.instanceId,
+  });
+});
+
 /**
  * `sender.managesProviders` is whether the caller holds `providers:manage`. RPC authorization
  * has already checked every command whose payload shows a provider sign-out; a queued edit
@@ -134,38 +180,12 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
-  const rawCommand =
+  const command =
     incoming.type === "message.dispatch"
       ? yield* withGuestAttachments(incoming)
       : incoming.type === "queued-run.edit" && !sender.managesProviders
         ? yield* withQueuedAttachmentsOnSignOutText(incoming)
         : incoming;
-  const poolServiceOption = yield* Effect.serviceOption(ProviderPoolService.ProviderPoolService);
-  const command = yield* Effect.gen(function* () {
-    if (
-      rawCommand.type !== "message.dispatch" ||
-      rawCommand.usageLimitContinuationOfRunId !== undefined ||
-      Option.isNone(poolServiceOption)
-    ) {
-      return rawCommand;
-    }
-    const threadShell = yield* (yield* ThreadManagement.ThreadManagementService)
-      .getThreadShell(rawCommand.threadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    const targetSelection = rawCommand.modelSelection ?? threadShell?.modelSelection;
-    if (targetSelection === undefined) return rawCommand;
-    const preferredInstanceId =
-      threadShell !== null && threadShell.latestRunId !== null
-        ? threadShell.modelSelection.instanceId
-        : undefined;
-    const resolved = yield* poolServiceOption.value.resolveModelSelection({
-      modelSelection: targetSelection,
-      threadId: rawCommand.threadId,
-      preferredInstanceId,
-    });
-    if (!resolved.switched && rawCommand.modelSelection === undefined) return rawCommand;
-    return { ...rawCommand, modelSelection: resolved.modelSelection };
-  });
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
@@ -277,9 +297,17 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     threadId: command.threadId,
     attachments: command.attachments ?? [],
   });
+  const member =
+    command.type === "message.dispatch" &&
+    command.usageLimitContinuationOfRunId === undefined &&
+    command.dispatchMode.type !== "steer_active" &&
+    command.dispatchMode.type !== "restart_active"
+      ? yield* reserveForTurn(command)
+      : undefined;
   return yield* threads
     .dispatch({
       ...command,
+      ...member?.selection,
       attachments: claimed.attachments,
       ...(command.context
         ? {
@@ -302,7 +330,10 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       ),
       Effect.tapError((error) =>
         dispatchWasNotAccepted(error)
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+          ? Effect.andThen(
+              member?.release ?? Effect.void,
+              AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths),
+            )
           : Effect.void,
       ),
     );
@@ -313,34 +344,77 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
-  return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
-    Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
-    Effect.tapError((error) =>
-      dispatchWasNotAccepted(error)
-        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-        : Effect.void,
-    ),
+  const member =
+    input.mode === "steer" || input.mode === "restart" ? undefined : yield* reserveForTurn(input);
+  return yield* threads
+    .sendToThread({ ...input, ...member?.selection, attachments: claimed.attachments })
+    .pipe(
+      Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
+      Effect.tapError((error) =>
+        dispatchWasNotAccepted(error)
+          ? Effect.andThen(
+              member?.release ?? Effect.void,
+              AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths),
+            )
+          : Effect.void,
+      ),
+    );
+});
+
+function launchWasNotAccepted(
+  error:
+    | ThreadLaunch.ThreadLaunchError
+    | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
+): boolean {
+  if (error._tag === "ThreadManagementProviderInstanceDisabledError") return true;
+  // Project/receipt reads precede dispatch; create-thread errors can also wrap post-message reads.
+  return (
+    error.operation === "resolve-project" ||
+    error.operation === "read-receipt" ||
+    ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
+      (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
+      (error.operation !== "create-thread" || error.cause._tag !== "OrchestratorProjectionError") &&
+      dispatchWasNotAccepted(error.cause))
   );
+}
+
+const launchWithPool = Effect.fn("ThreadMessageIntake.launchWithPool")(function* (
+  input: ThreadLaunch.ThreadLaunchInput,
+) {
+  const launches = yield* ThreadLaunch.ThreadLaunchService;
+  const pool = yield* Effect.serviceOption(ProviderPoolService.ProviderPoolService);
+  // Creating an empty draft must not advance rotation or hold an account indefinitely.
+  if (
+    Option.isNone(pool) ||
+    !input.initialMessage ||
+    input.importedNativeThread ||
+    input.reuseExistingThread ||
+    isNativeMaintenanceCommand(input.initialMessage)
+  ) {
+    return yield* launches.launch(input);
+  }
+  const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+  if (Option.isSome(threads) && (yield* threads.value.hasReceipt(input.commandId))) {
+    return yield* launches.launch(input);
+  }
+  const member = yield* reservePoolMember(pool.value, {
+    modelSelection: input.modelSelection,
+    projectId: input.projectId,
+    threadId: input.threadId,
+    messageId: input.initialMessage.messageId,
+    respectSticky: false,
+  });
+  return yield* launches
+    .launch({ ...input, ...member.selection })
+    .pipe(Effect.tapError((error) => (launchWasNotAccepted(error) ? member.release : Effect.void)));
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
-  rawInput: ThreadLaunch.ThreadLaunchInput,
+  input: ThreadLaunch.ThreadLaunchInput,
 ) {
-  const launches = yield* ThreadLaunch.ThreadLaunchService;
-  const poolServiceOption = yield* Effect.serviceOption(ProviderPoolService.ProviderPoolService);
-  const input = Option.isSome(poolServiceOption)
-    ? {
-        ...rawInput,
-        modelSelection: (yield* poolServiceOption.value.resolveModelSelection({
-          modelSelection: rawInput.modelSelection,
-          threadId: rawInput.threadId,
-          respectSticky: false,
-        })).modelSelection,
-      }
-    : rawInput;
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
-    return yield* launches.launch(input);
+    return yield* launchWithPool(input);
   }
   if (input.threadId === undefined) {
     return yield* new AttachmentClaims.AttachmentClaimError({
@@ -351,47 +425,32 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
     threadId: input.threadId,
     attachments: input.initialMessage.attachments,
   });
-  return yield* launches
-    .launch({
-      ...input,
-      initialMessage: {
-        ...input.initialMessage,
-        attachments: claimed.attachments,
-        ...(input.initialMessage.context
-          ? {
-              context: remapComposerContextAttachments(
-                input.initialMessage.context,
-                input.initialMessage.attachments,
-                claimed.attachments,
-              ),
-            }
-          : {}),
-      },
-    })
-    .pipe(
-      Effect.tap((result) =>
-        releaseUnusedClaims(
-          claimed.claimedPaths,
-          result.projection.messages.flatMap((message) => message.attachments),
-        ),
+  return yield* launchWithPool({
+    ...input,
+    initialMessage: {
+      ...input.initialMessage,
+      attachments: claimed.attachments,
+      ...(input.initialMessage.context
+        ? {
+            context: remapComposerContextAttachments(
+              input.initialMessage.context,
+              input.initialMessage.attachments,
+              claimed.attachments,
+            ),
+          }
+        : {}),
+    },
+  }).pipe(
+    Effect.tap((result) =>
+      releaseUnusedClaims(
+        claimed.claimedPaths,
+        result.projection.messages.flatMap((message) => message.attachments),
       ),
-      Effect.tapError((error) => {
-        if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-          return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
-        }
-        // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
-        const notAccepted =
-          error.operation === "resolve-project" ||
-          error.operation === "read-receipt" ||
-          ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
-            (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
-            // Projection errors under create-thread can occur after the message commit.
-            (error.operation !== "create-thread" ||
-              error.cause._tag !== "OrchestratorProjectionError") &&
-            dispatchWasNotAccepted(error.cause));
-        return notAccepted
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void;
-      }),
-    );
+    ),
+    Effect.tapError((error) =>
+      launchWasNotAccepted(error)
+        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+        : Effect.void,
+    ),
+  );
 });
